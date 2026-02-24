@@ -149,16 +149,16 @@ public class CSGenerator : IDisposable
             GenerateEnum(constBuilder, cppEnum);
         }
 
+        // 構造体・COMインターフェース作成
+
         foreach (var cppClass in classes)
         {
             if (ComHelper.IsComInterface(cppClass))
             {
-                // インターフェースの生成
                 GenerateComInterface(interfaceBuilder, cppClass, fields);
             }
             else if (cppClass.Fields.Count > 0)
             {
-                // 構造体の生成
                 GenerateStruct(structBuilder, cppClass);
             }
         }
@@ -197,9 +197,7 @@ public class CSGenerator : IDisposable
         if (!_disposedValue)
         {
             if (disposing)
-            {
                 _compilation?.Dispose();
-            }
 
             _disposedValue = true;
         }
