@@ -1,27 +1,24 @@
 ﻿using CppAstWrapper;
+using System.Runtime.InteropServices;
 
-class Program
+unsafe class Program
 {
-    static void Main()
+    static unsafe void Main()
     {
         try
         {
-            /*
             var cppText = """
-                #include <windows.h>
-                #include <wtypes.h>
-                #include <objidl.h>
-                #include <guiddef.h>
-                #include <mfidl.h>
-                #include <mfreadwrite.h>
-                #include <initguid.h>
-                #include <dinput.h>
-                """;
-            */
-            var cppText = """
-                #include <windows.h>
-                #include <shobjidl_core.h>
-                """;
+            #include <windows.h>
+            #include <wtypes.h>
+            #include <objidl.h>
+            #include <guiddef.h>
+            #include <mfidl.h>
+            #include <mfreadwrite.h>
+            #include <initguid.h>
+            #include <shobjidl_core.h>
+            #include <dinput.h>
+            """;
+
             var generator = new CSGenerator(cppText, CSGenerator.OptionsForWinDesktop());
 
             // 診断メッセージの出力
@@ -30,8 +27,7 @@ class Program
                 Console.WriteLine(message);
             }
 
-            // var sb = generator.GenerateSource(new[] { "IMFSourceReader", "IDirectInputW" });
-            var sb = generator.GenerateSource(new[] { "IFileOpenDialog" });
+            var sb = generator.GenerateSource(new[] { "IMalloc", "IFileOpenDialog", "IMFSourceReader", "IDirectInputW" });
             File.WriteAllText(@"c:\test\Test.cs", sb.ToString());
 
         }

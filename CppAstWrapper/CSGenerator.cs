@@ -59,6 +59,7 @@ public class CSGenerator : IDisposable
         { "SIZE_T", "nuint" },
         { "GUID", "Guid" },
         { "HWND", "IntPtr" },
+        { "HINSTANCE", "IntPtr" },
     };
 
     internal CSGenerator(string cppText, CppParserOptions opts)
@@ -150,7 +151,6 @@ public class CSGenerator : IDisposable
         }
 
         // 構造体・COMインターフェース作成
-
         foreach (var cppClass in classes)
         {
             if (ComHelper.IsComInterface(cppClass))
@@ -163,6 +163,9 @@ public class CSGenerator : IDisposable
             }
         }
 
+        // CLSID取得
+        var dicClsid = ComHelper.GetCLSID(fields);
+
         var sb = new StringBuilder(constBuilder.Length + interfaceBuilder.Length + structBuilder.Length + 1000);
         sb.Append("""
             using System;
@@ -170,12 +173,143 @@ public class CSGenerator : IDisposable
             using System.Runtime.CompilerServices;
             """);
 
-        sb.AppendLine("\r\n/* --- Constants --- */");
+        sb.AppendLine();
+        sb.AppendLine("/* --- Constants --- */");
         sb.Append(constBuilder);
-        sb.AppendLine("\r\n/* --- COM Interfaces --- */");
+        sb.AppendLine("""
+            /* --- COM Interfaces --- */
+            internal static class ComFactory
+            {
+                [DllImport("ole32.dll")]
+                private static extern unsafe HRESULT CoCreateInstance(
+                        in Guid rclsid,      
+                        IntPtr pUnkOuter,     
+                        uint dwClsContext,   
+                        in Guid riid,        
+                        out IntPtr ppv        
+                );
+
+                const int CLSCTX_INPROC_SERVER = 1;
+
+                public static unsafe T* Create<T>(in Guid clsid) where T : unmanaged, IComObj<T>
+                {
+                    var iid = T.IID;
+                    var hr = CoCreateInstance(in clsid, IntPtr.Zero, CLSCTX_INPROC_SERVER, in iid, out var pv);
+                    hr.ThrowIfFailed();
+                    return (T*)pv;
+                }
+
+                public static unsafe bool TryCreate<T>(in Guid clsid, out T* ptr, out HRESULT hr) where T : unmanaged, IComObj<T>
+                {
+                    var iid = T.IID;
+                    hr = CoCreateInstance(in clsid, IntPtr.Zero, CLSCTX_INPROC_SERVER, in iid, out var pv);
+                    if (hr.IsFailed)
+                    {
+                        ptr = null;
+                        return false;
+                    }
+
+                    unsafe
+                    {
+                        ptr = (T*)pv;
+                        return true;
+                    }
+                }
+            }
+
+            public unsafe interface IComObj<T> where T : unmanaged
+            {
+                static abstract Guid IID { get; }
+                HRESULT QueryInterface(Guid* riid, void** ppvObject);
+                uint AddRef();
+                uint Release();
+            }
+
+            public ref struct ComDisposer<T> where T : unmanaged, IComObj<T>
+            {
+                private unsafe T* _ptr;
+
+                internal unsafe ComDisposer(T* ptr)
+                    => _ptr = ptr;
+
+                public void Dispose()
+                {
+                    unsafe
+                    {
+                        if (_ptr != null)
+                        {
+                            _ptr->Release();
+                            _ptr = null;
+                        }
+                    }
+                }
+            }
+
+            public struct ComPtr<T> : IDisposable where T : unmanaged, IComObj<T>
+            {
+                private unsafe T* _ptr;
+
+                public unsafe T* ComObj => _ptr;
+            
+                internal unsafe ComPtr(T* ptr)
+                    => _ptr = ptr;
+            
+                public void Dispose()
+                {
+                    unsafe
+                    {
+                        if (_ptr != null)
+                        {
+                            _ptr->Release();
+                            _ptr = null;
+                        }
+                    }
+                }
+            }
+            
+            public static class IComObjExtentions
+            {
+                public unsafe static ComDisposer<T> GetDisposer<T>(this ref T comPtr) where T : unmanaged, IComObj<T>
+                    => new ComDisposer<T>((T*)Unsafe.AsPointer(ref comPtr));
+
+                public unsafe static HRESULT As<TFrom, TTo>(
+                    this ref TFrom source, 
+                    out TTo* result)
+                    where TFrom : unmanaged, IComObj<TFrom>
+                    where TTo : unmanaged, IComObj<TTo>
+                {
+                    Guid iid = TTo.IID; 
+                    void* ppv = null;
+
+                    HRESULT hr = source.QueryInterface(&iid, &ppv);
+                    if (hr.IsSucceeded)
+                        result = (TTo*)ppv;
+                    else
+                        result = null;
+
+                    return hr;
+                }
+            }
+
+            """);
+        if( dicClsid.Count > 0 )
+        {
+            sb.AppendLine("""
+                public static class CLSID
+                {
+                """);
+            foreach(var entry in dicClsid.OrderBy(x=>x.Key))
+            {
+                sb.AppendLine($"    public static Guid {entry.Key} = new (\"{entry.Value}\");");
+            }
+            sb.AppendLine("}");
+            sb.AppendLine();
+        }
+
         sb.Append(interfaceBuilder);
-        sb.AppendLine("\r\n/* --- Structs --- */");
-        sb.Append("""
+        sb.AppendLine();
+        sb.AppendLine("/* --- Structs --- */");
+        sb.AppendLine("""
             public struct HRESULT
             {
                 public readonly int Value;
@@ -184,7 +318,6 @@ public class CSGenerator : IDisposable
                 public void ThrowIfFailed() => Marshal.ThrowExceptionForHR(Value);
                 public override readonly string ToString() => $"0x{Value:X8}";
             }
-
             """);
 
         sb.Append(structBuilder);
@@ -332,57 +465,13 @@ public class CSGenerator : IDisposable
         {
             sb.AppendLine($"    {item.Name} = {item.Value},");
         }
-        sb.AppendLine("}\n");
+        sb.AppendLine("}");
+        sb.AppendLine("");
     }
 
     void GenerateComInterface(StringBuilder sb, CppClass cls, CppField[] fields)
     {
         string name = cls.Name;
-
-        // まだ何も出力していないなら、ヘルパークラス・構造体を出力
-        if( sb.Length == 0 )
-        {
-            sb.AppendLine("""
-                internal static class ComFactory
-                {
-                    [DllImport("ole32.dll")]
-                    private static extern unsafe HRESULT CoCreateInstance(
-                            in Guid rclsid,      
-                            IntPtr pUnkOuter,     
-                            uint dwClsContext,   
-                            in Guid riid,        
-                            out void* ppv        
-                    );
-                
-                    public static unsafe T* Create<T>(in Guid clsid, in Guid iid) where T : unmanaged
-                    {
-                        void* pv;
-                        var hr = CoCreateInstance(in clsid, IntPtr.Zero, 1, in iid, out pv);
-                        hr.ThrowIfFailed();
-                        return (T*)pv;
-                    }
-                }
-                
-                public ref struct ComDisposer
-                {
-                    private IntPtr _ptr;
-                
-                    internal ComDisposer(IntPtr ptr) => _ptr = ptr;
-                
-                    public void Dispose()
-                    {
-                        if (_ptr != IntPtr.Zero)
-                        {
-                            unsafe
-                            {
-                                ((IUnknown*)_ptr)->Release();
-                            }
-                            _ptr = IntPtr.Zero;
-                        }
-                    }
-                }
-                """);
-        }
 
         // IID取得
         string? iid = ComHelper.GetIID(cls);
@@ -393,29 +482,23 @@ public class CSGenerator : IDisposable
             iid = iidField !=null ? ComHelper.FormatGuid(Convert.ToString(iidField.InitExpression)) : null;
         }
 
-        // CLSID取得
-        string? clsid = ComHelper.GetCLSID(cls, fields);
+        string iidValue;
+        if (!string.IsNullOrEmpty(iid))
+            iidValue = $"new Guid(\"{iid}\")";
+        else
+            iidValue = "throw new NotImplementedException()";
 
         sb.AppendLine($$"""
             [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]                
-            public unsafe struct {{name}}
+            public unsafe struct {{name}} : IComObj<{{name}}>
             {
                 private readonly void** _pVTable;
-                private readonly void* ThisPtr => Unsafe.AsPointer(ref Unsafe.AsRef(in this));
-                public ComDisposer Disposer
-                    => new ComDisposer((IntPtr)ThisPtr);
 
+                private readonly void* ThisPtr
+                    => Unsafe.AsPointer(ref Unsafe.AsRef(in this));
+
+                public static Guid IID => {{iidValue}};
             """);
-        if (!string.IsNullOrEmpty(iid))
-            sb.AppendLine($"    public static Guid IID = new(\"{iid}\");");
-        if (!string.IsNullOrEmpty(clsid))
-            sb.AppendLine($"    public static Guid CLSID = new(\"{clsid}\");");
-        if(!string.IsNullOrEmpty(iid) && !string.IsNullOrEmpty(clsid) )
-            sb.AppendLine($$"""
-                    public static {{name}}* Create()
-                        => ComFactory.Create<{{name}}>(in CLSID, in IID);
-
-                """);
 
         var methods = new List<CppFunction>();
         ComHelper.GetFunctions(cls, methods);
@@ -439,9 +522,9 @@ public class CSGenerator : IDisposable
             funcPtrArgs.Add(GetCSTypeName(method.ReturnType)); // 最後は戻り値の型
 
             sb.AppendLine($$"""
+
                     public {{returnType}} {{method.Name}}({{paramList}})                    
                         => ((delegate* unmanaged[Stdcall]<{{string.Join(", ", funcPtrArgs)}}>)_pVTable[{{i}}])({{callArgs}});
-
                 """);
         }
 
@@ -497,7 +580,8 @@ public class CSGenerator : IDisposable
                 sbBody.AppendLine(def);
             }
         }
-        sbBody.AppendLine("}\n");
+        sbBody.AppendLine("}");
+        sbBody.AppendLine();
 
         // レイアウト、パックサイズ、文字セット設定
         string layout = hasUnion ? "LayoutKind.Explicit" : "LayoutKind.Sequential";
@@ -626,7 +710,7 @@ public class CSGenerator : IDisposable
             return $"delegate* unmanaged[{callConv}]<{paramTypes}, {retType}>";
         }
 
-        // ポインタ・参照j
+        // ポインタ・参照・配列
         if (cppType is CppPointerType ptrType)
         {
             // ハンドル型の処理 (HWND__* -> HWND)
@@ -637,6 +721,8 @@ public class CSGenerator : IDisposable
         }
         if (cppType is CppReferenceType refType)
             return GetCSTypeName(refType.ElementType.GetCanonicalType()) + "*";
+        if (cppType is CppArrayType arrayType)
+            return GetCSTypeName(arrayType.ElementType.GetCanonicalType()) + "*";
 
         // 元になる型で調べる
         cppType = cppType.GetCanonicalType();

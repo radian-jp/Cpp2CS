@@ -37,55 +37,76 @@ internal class ComHelper
     }
 
     /// <summary>
-    /// COMインターフェースのCLSIDを取得
+    /// CppFieldからCLSIDを抽出
     /// </summary>
-    public static string GetCLSID(CppClass cls, CppField[] fields)
+    public static Dictionary<string, string> GetCLSID(CppField[] fields)
     {
-        var clsName = cls.Name.Substring(1);
-        var clsidName = $"CLSID_{clsName}";
-        var clsidField = fields.Where(f => f.Name == clsidName).FirstOrDefault();
-        if (clsidField == null)
-            return "";
-
-        string? clsid = ComHelper.FormatGuid(Convert.ToString(clsidField.InitExpression));
-        if (!string.IsNullOrEmpty(clsid))
-            return clsid;
-
-        var span = clsidField.Span;
-        if (span.Start.File == null)
-            return "";
-
-        try
+        Dictionary<string, string> dic = new();
+        foreach (var field in fields)
         {
-            if (!File.Exists(span.Start.File))
-                return "";
+            if (!field.Name.StartsWith("CLSID_"))
+                continue;
 
-            // CLSIDを見つけた行から先にある DECLSPEC_UUID を検索
-            var lines = File.ReadAllLines(span.Start.File);
-            for (int i = (int)clsidField.Span.Start.Line; i < lines.Length; i++)
+            string clsName = field.Name;
+            if (dic.ContainsKey(clsName))
+                continue;
+
+            string? clsid = ComHelper.FormatGuid(Convert.ToString(field.InitExpression));
+            if (!string.IsNullOrEmpty(clsid))
             {
-                // 10行以上は検索しない
-                if (i < (int)clsidField.Span.Start.Line + 10)
-                    break;
+                dic[clsName] = clsid;
+                continue;
+            }
 
-                var line = lines[i];
-                if (!line.Contains("DECLSPEC_UUID"))
+            var span = field.Span;
+            if (span.Start.File == null)
+                continue;
+
+            try
+            {
+                // CLSIDを見つけた行から先にある DECLSPEC_UUID を検索
+                var lines = SourceCache.ReadLines(span.Start.File);
+                if (lines.Length == 0)
                     continue;
 
-                bool containsClassName = line.Contains(clsName) ||
-                         (i + 1 < lines.Length && lines[i + 1].Contains(clsName));
-                if (!containsClassName)
-                    return "";
+                bool findClass = false;
+                for (int i = (int)field.Span.Start.Line; i < lines.Length; i++)
+                {
+                    // 10行まで検索
+                    if (i >= (int)field.Span.Start.Line + 10)
+                        break;
 
-                var match = Regex.Match(line, @"([a-fA-F0-9]{8}[-][a-fA-F0-9]{4}[-][a-fA-F0-9]{4}[-][a-fA-F0-9]{4}[-][a-fA-F0-9]{12})");
-                if (match.Success)
-                    return FormatGuid(match.Value);
+                    var line = lines[i];
+                    if ( string.IsNullOrEmpty(clsid) )
+                    {
+                        if(line.Contains("DECLSPEC_UUID"))
+                        {
+                            var match = Regex.Match(line, @"([a-fA-F0-9]{8}[-][a-fA-F0-9]{4}[-][a-fA-F0-9]{4}[-][a-fA-F0-9]{4}[-][a-fA-F0-9]{12})");
+                            if (!match.Success)
+                                continue;
+
+                            clsid = FormatGuid(match.Value);
+                        }
+                        if (string.IsNullOrEmpty(clsid))
+                            continue;
+                    }
+
+                    if (!findClass)
+                    {
+                        findClass = line.Contains("class") ||
+                                 (i + 1 < lines.Length && lines[i + 1].Contains("class"));
+                        if (!findClass)
+                            continue;
+                    }
+
+                    dic[clsName] = clsid;
+                }
+            }
+            catch
+            {
             }
         }
-        catch
-        {
-        }
-        return "";
+        return dic;
     }
 
     public static void GetFunctions(CppClass cls, List<CppFunction> funcs)
