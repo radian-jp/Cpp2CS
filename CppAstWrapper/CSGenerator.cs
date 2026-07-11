@@ -1,11 +1,14 @@
-﻿using HexaGen.CppAst.Collections;
+﻿using Cpp2CS;
+using HexaGen.CppAst.Collections;
 using HexaGen.CppAst.Diagnostics;
 using HexaGen.CppAst.Model;
 using HexaGen.CppAst.Model.Declarations;
 using HexaGen.CppAst.Model.Metadata;
 using HexaGen.CppAst.Model.Types;
 using HexaGen.CppAst.Parsing;
+using System.Reflection.Metadata;
 using System.Text;
+using System.Xml.Linq;
 
 namespace CppAstWrapper;
 
@@ -22,6 +25,7 @@ public class CSGenerator : IDisposable
 
     private Dictionary<string, CppTypedef> _typeDefs;
     private bool _disposedValue;
+    private readonly NameConverter _filter = NameConverter.Shared;
 
     private static HashSet<string> _blittableTypes = new()
     {
@@ -58,7 +62,6 @@ public class CSGenerator : IDisposable
         { "HRESULT", "HRESULT" },
         { "SIZE_T", "nuint" },
         { "GUID", "Guid" },
-        { "HWND", "IntPtr" },
         { "HINSTANCE", "IntPtr" },
     };
 
@@ -171,127 +174,13 @@ public class CSGenerator : IDisposable
             using System;
             using System.Runtime.InteropServices;
             using System.Runtime.CompilerServices;
+            using RadianTools.Interop.Windows;
             """);
 
         sb.AppendLine();
-        sb.AppendLine("/* --- Constants --- */");
+        sb.AppendLine("// --- Constants ---");
         sb.Append(constBuilder);
-        sb.AppendLine("""
-            /* --- COM Interfaces --- */
-            internal static class ComFactory
-            {
-                [DllImport("ole32.dll")]
-                private static extern unsafe HRESULT CoCreateInstance(
-                        in Guid rclsid,      
-                        IntPtr pUnkOuter,     
-                        uint dwClsContext,   
-                        in Guid riid,        
-                        out IntPtr ppv        
-                );
 
-                const int CLSCTX_INPROC_SERVER = 1;
-
-                public static unsafe T* Create<T>(in Guid clsid) where T : unmanaged, IComObj<T>
-                {
-                    var iid = T.IID;
-                    var hr = CoCreateInstance(in clsid, IntPtr.Zero, CLSCTX_INPROC_SERVER, in iid, out var pv);
-                    hr.ThrowIfFailed();
-                    return (T*)pv;
-                }
-
-                public static unsafe bool TryCreate<T>(in Guid clsid, out T* ptr, out HRESULT hr) where T : unmanaged, IComObj<T>
-                {
-                    var iid = T.IID;
-                    hr = CoCreateInstance(in clsid, IntPtr.Zero, CLSCTX_INPROC_SERVER, in iid, out var pv);
-                    if (hr.IsFailed)
-                    {
-                        ptr = null;
-                        return false;
-                    }
-
-                    unsafe
-                    {
-                        ptr = (T*)pv;
-                        return true;
-                    }
-                }
-            }
-
-            public unsafe interface IComObj<T> where T : unmanaged
-            {
-                static abstract Guid IID { get; }
-                HRESULT QueryInterface(Guid* riid, void** ppvObject);
-                uint AddRef();
-                uint Release();
-            }
-
-            public ref struct ComDisposer<T> where T : unmanaged, IComObj<T>
-            {
-                private unsafe T* _ptr;
-
-                internal unsafe ComDisposer(T* ptr)
-                    => _ptr = ptr;
-
-                public void Dispose()
-                {
-                    unsafe
-                    {
-                        if (_ptr != null)
-                        {
-                            _ptr->Release();
-                            _ptr = null;
-                        }
-                    }
-                }
-            }
-
-            public struct ComPtr<T> : IDisposable where T : unmanaged, IComObj<T>
-            {
-                private unsafe T* _ptr;
-
-                public unsafe T* ComObj => _ptr;
-            
-                internal unsafe ComPtr(T* ptr)
-                    => _ptr = ptr;
-            
-                public void Dispose()
-                {
-                    unsafe
-                    {
-                        if (_ptr != null)
-                        {
-                            _ptr->Release();
-                            _ptr = null;
-                        }
-                    }
-                }
-            }
-            
-            public static class IComObjExtentions
-            {
-                public unsafe static ComDisposer<T> GetDisposer<T>(this ref T comPtr) where T : unmanaged, IComObj<T>
-                    => new ComDisposer<T>((T*)Unsafe.AsPointer(ref comPtr));
-
-                public unsafe static HRESULT As<TFrom, TTo>(
-                    this ref TFrom source, 
-                    out TTo* result)
-                    where TFrom : unmanaged, IComObj<TFrom>
-                    where TTo : unmanaged, IComObj<TTo>
-                {
-                    Guid iid = TTo.IID; 
-                    void* ppv = null;
-
-                    HRESULT hr = source.QueryInterface(&iid, &ppv);
-                    if (hr.IsSucceeded)
-                        result = (TTo*)ppv;
-                    else
-                        result = null;
-
-                    return hr;
-                }
-            }
-
-            """);
         if( dicClsid.Count > 0 )
         {
             sb.AppendLine("""
@@ -306,20 +195,10 @@ public class CSGenerator : IDisposable
             sb.AppendLine();
         }
 
+        sb.AppendLine("// --- COM Interfaces ---");
         sb.Append(interfaceBuilder);
         sb.AppendLine();
-        sb.AppendLine("/* --- Structs --- */");
-        sb.AppendLine("""
-            public struct HRESULT
-            {
-                public readonly int Value;
-                public bool IsSucceeded => Value >= 0;
-                public bool IsFailed => Value < 0;
-                public void ThrowIfFailed() => Marshal.ThrowExceptionForHR(Value);
-                public override readonly string ToString() => $"0x{Value:X8}";
-            }
-            """);
-
+        sb.AppendLine("// --- Structs ---");
         sb.Append(structBuilder);
 
         return sb;
@@ -456,7 +335,13 @@ public class CSGenerator : IDisposable
         if (string.IsNullOrEmpty(displayName))
             return; // 無名の enum はスキップ
 
-        string csName = GetCSTypeName(cppEnum.IntegerType);
+        var csName = GetCSTypeName(cppEnum.IntegerType);
+
+        // 除外対象は出力しない
+        csName = _filter.Convert(csName);
+        if ( csName==null )
+            return;
+
         string typeSuffix = (csName == "int") ? "" : $" : {csName}";
 
         sb.AppendLine($"public enum {displayName}{typeSuffix}");
@@ -471,7 +356,12 @@ public class CSGenerator : IDisposable
 
     void GenerateComInterface(StringBuilder sb, CppClass cls, CppField[] fields)
     {
-        string name = cls.Name;
+        var name = cls.Name;
+
+        // 除外対象は出力しない
+        name = _filter.Convert(name);
+        if (name == null)
+            return;
 
         // IID取得
         string? iid = ComHelper.GetIID(cls);
@@ -547,6 +437,11 @@ public class CSGenerator : IDisposable
         var dicTypeDefs = _typeDefs;
         var structName = dicTypeDefs.ContainsKey(cppClass.Name) ? dicTypeDefs[cppClass.Name].FullName : cppClass.Name;
 
+        // 除外対象は出力しない
+        structName = _filter.Convert(structName);
+        if (structName == null)
+            return;
+
         // 型変換対象は出力しない
         if (_dicConvertTypes.ContainsKey(structName))
             return;
@@ -618,7 +513,7 @@ public class CSGenerator : IDisposable
         if (fieldType is CppArrayType arrayType)
         {
             string elementType = GetCSTypeName(arrayType.ElementType);
-            if (elementType == "char")
+            if (elementType.Trim("*").Equals("char", StringComparison.Ordinal))
                 containsChar = true;
 
             // fixed可能な型かチェックし、可能ならfixed配列を出力
@@ -646,7 +541,7 @@ public class CSGenerator : IDisposable
         else
         {
             string typeName = GetCSTypeName(fieldType);
-            if (typeName == "char") 
+            if (typeName.Trim("*").Equals("char", StringComparison.Ordinal))
                 containsChar = true;
 
             // 無名フィールド対策

@@ -1,0 +1,32 @@
+{
+  "Includes": [
+    "<windows.h>",
+    "<objidl.h>",
+    "<shobjidl_core.h>",
+    "<commoncontrols.h>"
+  ],
+  "Interfaces": [
+    "IKnownFolderManager",
+    "IEnumIDList",
+    "IKnownFolder",
+    "IBindCtx",
+    "IEnumString",
+    "IShellFolder",
+    "IImageList",
+    "IShellItemImageFactory"
+  ],
+  "OutputFile": "./ComStructs.cs",
+  "NameConverter": {
+    "ExcludeExact": [
+      "HWND__",
+      "HBITMAP__",
+      "HDC__",
+      "HICON__"
+    ],
+    "ExcludeContains": [],
+    "ExcludeRegex": [],
+    "ReplaceExact": [],
+    "ReplaceContains": [],
+    "ReplaceRegex": []
+  }
+}

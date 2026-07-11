@@ -1,5 +1,6 @@
-﻿using CppAstWrapper;
-using System.Runtime.InteropServices;
+﻿using Cpp2CS;
+using CppAstWrapper;
+using System.Text.Json;
 
 unsafe class Program
 {
@@ -7,18 +8,13 @@ unsafe class Program
     {
         try
         {
-            var cppText = """
-            #include <windows.h>
-            #include <wtypes.h>
-            #include <objidl.h>
-            #include <guiddef.h>
-            #include <mfidl.h>
-            #include <mfreadwrite.h>
-            #include <initguid.h>
-            #include <shobjidl_core.h>
-            #include <dinput.h>
-            """;
+            var config = Cpp2CSConfig.Load();
 
+            var cppText = string.Join(
+                Environment.NewLine,
+                config.Includes.Select(h => $"#include {h}"));
+
+            Console.WriteLine($"C++ソース構造解析開始");
             var generator = new CSGenerator(cppText, CSGenerator.OptionsForWinDesktop());
 
             // 診断メッセージの出力
@@ -27,9 +23,22 @@ unsafe class Program
                 Console.WriteLine(message);
             }
 
-            var sb = generator.GenerateSource(new[] { "IMalloc", "IFileOpenDialog", "IMFSourceReader", "IDirectInputW" });
-            File.WriteAllText(@"c:\test\Test.cs", sb.ToString());
+            Console.WriteLine($"C++ソース構造解析終了");
 
+            Console.WriteLine($"C#ソース生成開始");
+            var source = generator.GenerateSource(config.Interfaces);
+
+            var outPath = Path.GetFullPath(config.OutputFile);
+            var outDir = Path.GetDirectoryName(outPath);
+            if( !Directory.Exists(outDir) )
+            {
+                Console.WriteLine($"ディレクトリ作成 {outDir}");
+                Directory.CreateDirectory(outDir!);
+            }
+
+            File.WriteAllText(config.OutputFile, source.ToString());
+
+            Console.WriteLine($"C#ソース生成完了 {outPath}");
         }
         catch (Exception ex)
         {
