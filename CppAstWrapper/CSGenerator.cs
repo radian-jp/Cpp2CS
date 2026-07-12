@@ -1,18 +1,10 @@
 ﻿using Cpp2CS;
-using HexaGen.CppAst.Collections;
-using HexaGen.CppAst.Diagnostics;
-using HexaGen.CppAst.Model;
-using HexaGen.CppAst.Model.Declarations;
-using HexaGen.CppAst.Model.Metadata;
-using HexaGen.CppAst.Model.Types;
-using HexaGen.CppAst.Parsing;
-using System.Reflection.Metadata;
+using CppAst;
 using System.Text;
-using System.Xml.Linq;
 
 namespace CppAstWrapper;
 
-public class CSGenerator : IDisposable
+public class CSGenerator
 {
     public string[] Messages
         => _compilation.Diagnostics.Messages.Select(x => x.ToString()).ToArray();
@@ -24,7 +16,8 @@ public class CSGenerator : IDisposable
     private CppEnum[] _enums;
 
     private Dictionary<string, CppTypedef> _typeDefs;
-    private bool _disposedValue;
+    private Dictionary<string, (string Name, CppEnum Element)> _mapEnumNames;
+
     private readonly NameConverter _filter = NameConverter.Shared;
 
     private static HashSet<string> _blittableTypes = new()
@@ -89,11 +82,37 @@ public class CSGenerator : IDisposable
             .Union(compilation.Enums)
             .ToArray();
 
+        var typeDefs = sys.Typedefs.Union(compilation.Typedefs);
         var targetTypeKinds = new[] { CppTypeKind.StructOrClass, CppTypeKind.Enum };            
-        _typeDefs = sys.Typedefs.Union(compilation.Typedefs)
+        _typeDefs = typeDefs
             .Where(x => targetTypeKinds.Contains(x.ElementType.TypeKind))
             .GroupBy(x => x.ElementType.FullName)
             .ToDictionary(g => g.Key, g => g.Last());
+
+        // enum名 → 出力名
+        _mapEnumNames = _enums
+            .SelectMany(e =>
+            {
+                string name = e.Name.StartsWith("_")
+                    ? e.Name.Substring(1)
+                    : e.Name;
+
+                // typedef優先
+                if (_typeDefs.TryGetValue(e.FullName, out var typedef))
+                {
+                    name = typedef.FullName;
+                }
+
+                return new[]
+                {
+                    new { Key = e.FullName, Value = (name, e) },
+                    new { Key = name, Value = (name, e) }
+                };
+            })
+            .GroupBy(x => x.Key)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Last().Value);
     }
 
     public static CppParserOptions OptionsForWinDesktop(CppTargetCpu cpu = CppTargetCpu.X86_64, int winver = 0x0A00)
@@ -124,7 +143,7 @@ public class CSGenerator : IDisposable
 
     public StringBuilder GenerateSource(IReadOnlyList<string> searchNames)
     {
-        var enums = _enums;
+        var enums = new List<(string Name, CppEnum Element)>();
         var functions = _functions;
         var classes = _classes;
         var fields = _fields;
@@ -139,7 +158,10 @@ public class CSGenerator : IDisposable
                 DeepSearchType(dicElements, _compilation, name);
             }
 
-            enums = enums.Where(x => dicElements.Keys.Contains(x.FullName)).ToArray();
+            enums.AddRange(
+                dicElements.Where(x => x.Value is CppEnum)
+                    .Select(x=>(x.Key, (CppEnum)x.Value))
+            );
             classes = classes.Where(x => dicElements.Keys.Contains(x.FullName)).ToArray();
         }
 
@@ -203,24 +225,6 @@ public class CSGenerator : IDisposable
 
         return sb;
     }
-
-    protected virtual void Dispose(bool disposing)
-    {
-        if (!_disposedValue)
-        {
-            if (disposing)
-                _compilation?.Dispose();
-
-            _disposedValue = true;
-        }
-    }
-
-    public void Dispose()
-    {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
 
     /// <summary>
     /// 指定された名前の型、その関連する型の要素を検索して elements に抽出する。
@@ -290,13 +294,23 @@ public class CSGenerator : IDisposable
                 DeepSearchType(elements, container, retTypeName);
         }
 
-        // 列挙体
+        // 列挙体        
         if (elm is CppEnum enm)
-            elements.TryAdd(enm.GetCanonicalType().FullName, enm);
+        {
+            elements.TryAdd(searchName, enm);
+            return;
+        }
 
         // typedef定義
         if (elm is CppTypedef tdef)
         {
+            // 元名称がenumにある場合はenum名で追加
+            if (_mapEnumNames.TryGetValue(tdef.FullName, out var enumName))
+            {
+                elements.Add(tdef.FullName, enumName.Element);
+                return;
+            }
+
             var typeName = tdef.GetCanonicalType().FullName;
             elements.TryAdd(typeName, tdef);
         }
@@ -327,11 +341,12 @@ public class CSGenerator : IDisposable
     /// <summary>
     /// 列挙型の出力
     /// </summary>
-    void GenerateEnum(StringBuilder sb, CppEnum cppEnum)
+    void GenerateEnum(StringBuilder sb, (string Name, CppEnum Element) enm)
     {
         // typedef 名前解決
+        var cppEnum = enm.Element;
         var dicTypeDefs = _typeDefs;
-        var displayName = dicTypeDefs.ContainsKey(cppEnum.Name) ? dicTypeDefs[cppEnum.Name].FullName : cppEnum.Name;
+        var displayName = enm.Name;
         if (string.IsNullOrEmpty(displayName))
             return; // 無名の enum はスキップ
 
@@ -553,6 +568,20 @@ public class CSGenerator : IDisposable
     }
 
     /// <summary>
+    /// ポインタ・参照・const等を除いた純粋な型名を取得する
+    /// </summary>
+    /// <param name="typeName">元の型名</param>
+    /// <returns>純粋型名</returns>
+    private static string GetPureTypeName(string typeName)
+    {
+        return typeName.Replace(" const", "")
+            .Replace(" &", "")
+            .Replace(" *", "")
+            .Replace("&", "")
+            .Replace("*", "");
+    }
+
+    /// <summary>
     /// CppTypeからC++型名を取得する
     /// </summary>
     /// <param name="cppType">取得対象CppType</param>
@@ -567,23 +596,21 @@ public class CSGenerator : IDisposable
         else if (cppType is CppReferenceType refType)
             return GetCppTypeName(refType.ElementType);
 
-        cppType = cppType.GetCanonicalType();
-        var typeName = cppType.FullName
-            .Replace(" const", "")
-            .Replace(" &", "")
-            .Replace(" *", "")
-            .Replace("&", "")
-            .Replace("*", "");
+        // enum型名と一致する場合はenum型名を取得
+        var origTypeName = GetPureTypeName(cppType.FullName);
+        if (_mapEnumNames.TryGetValue(origTypeName, out var enumName))
+            return enumName.Name;
 
         // typedef定義の型名がある場合は取得
-        if (_typeDefs.TryGetValue(typeName, out var typedef))
-            typeName = typedef.GetCanonicalType().FullName;
+        string outTypeName = GetPureTypeName(cppType.GetCanonicalType().FullName);
+        if (_typeDefs.TryGetValue(outTypeName, out var typedef))
+            outTypeName = typedef.GetCanonicalType().FullName;
 
         // 最後の文字が : で終わる場合は無名構造体
-        if (typeName.Last() == ':')
-            typeName = "";
+        if (outTypeName.Last() == ':')
+            outTypeName = "";
 
-        return typeName;
+        return outTypeName;
     }
 
     /// <summary>
@@ -618,6 +645,10 @@ public class CSGenerator : IDisposable
             return GetCSTypeName(refType.ElementType.GetCanonicalType()) + "*";
         if (cppType is CppArrayType arrayType)
             return GetCSTypeName(arrayType.ElementType.GetCanonicalType()) + "*";
+
+        // enum名があればそれを返す
+        if (_mapEnumNames.TryGetValue(cppType.FullName, out var enmName))
+            return enmName.Name;
 
         // 元になる型で調べる
         cppType = cppType.GetCanonicalType();

@@ -15,7 +15,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="HexaGen.CppAst" Version="1.0.8" />
+    <PackageReference Include="CppAst" Version="0.25.0" />
+    <PackageReference Include="libclang.runtime.win-x64" Version="21.1.8" />
+    <PackageReference Include="libClangSharp" Version="21.1.8.2" />
+    <PackageReference Include="libClangSharp.runtime.win-x64" Version="21.1.8.2" />
     <PackageReference Include="Microsoft.Build" Version="15.9.30">
       <ExcludeAssets>runtime</ExcludeAssets>
     </PackageReference>

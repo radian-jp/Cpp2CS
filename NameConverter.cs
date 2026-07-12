@@ -58,7 +58,7 @@ public class NameConverter
         // 部分一致置換
         foreach (var rule in _replaceContains)
         {
-            if (name.Contains(rule.Before))
+            if (name!.Contains(rule.Before))
                 return name.Replace(rule.Before, rule.After);
         }
 

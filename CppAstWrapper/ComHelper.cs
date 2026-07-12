@@ -1,6 +1,5 @@
-﻿using HexaGen.CppAst.Model.Declarations;
+﻿using CppAst;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
 
 namespace CppAstWrapper;
 
