@@ -18,7 +18,7 @@ public class CSGenerator
     private Dictionary<string, CppTypedef> _typeDefs;
     private Dictionary<string, (string Name, CppEnum Element)> _mapEnumNames;
 
-    private readonly NameConverter _filter = NameConverter.Shared;
+    private readonly NameConverter _nameConverter = new();
 
     private static HashSet<string> _blittableTypes = new()
     {
@@ -353,7 +353,7 @@ public class CSGenerator
         var csName = GetCSTypeName(cppEnum.IntegerType);
 
         // 除外対象は出力しない
-        csName = _filter.Convert(csName);
+        csName = _nameConverter.Convert(csName);
         if ( csName==null )
             return;
 
@@ -374,7 +374,7 @@ public class CSGenerator
         var name = cls.Name;
 
         // 除外対象は出力しない
-        name = _filter.Convert(name);
+        name = _nameConverter.Convert(name);
         if (name == null)
             return;
 
@@ -444,6 +444,8 @@ public class CSGenerator
             && cppClass.Fields[0].Name == "unused";
     }
 
+    private bool _isVariant;
+
     /// <summary>
     /// 構造体の出力
     /// </summary>
@@ -453,7 +455,7 @@ public class CSGenerator
         var structName = dicTypeDefs.ContainsKey(cppClass.Name) ? dicTypeDefs[cppClass.Name].FullName : cppClass.Name;
 
         // 除外対象は出力しない
-        structName = _filter.Convert(structName);
+        structName = _nameConverter.Convert(structName);
         if (structName == null)
             return;
 
@@ -471,7 +473,14 @@ public class CSGenerator
         sbBody.AppendLine("{");
         foreach (var field in cppClass.Fields)
         {
-            GenerateField(sbBody, field, 0, hasUnion, ref containsChar, nestedInlineArrays);
+            GenerateField(
+                sbBody, 
+                field, 
+                0,
+                hasUnion,
+                (field.Type is CppClass cls && cls.ClassKind == CppClassKind.Union),
+                ref containsChar,
+                nestedInlineArrays);
         }
 
         // 構造体配列用の入れ子構造体の定義
@@ -502,22 +511,42 @@ public class CSGenerator
         sb.AppendLine($"[StructLayout({layout}{pack}{charSet})]");
         sb.AppendLine($"public struct {structName}");
         sb.Append(sbBody.ToString());
+
+        _isVariant = false;
     }
 
     private static string MakeArrayStructName(string baseName, int size)
         => $"_Array_{baseName}_{size}";
 
-    private void GenerateField(StringBuilder sb, CppField field, int baseOffset, bool hasUnion, ref bool containsChar, HashSet<(string name, int size)> nestedInlineArrays)
+    private void GenerateField(
+        StringBuilder sb,
+        CppField field,
+        int baseOffset, 
+        bool hasUnion,
+        bool parentIsUnion,
+        ref bool containsChar,
+        HashSet<(string name, int size)> nestedInlineArrays)
     {
         var fieldType = field.Type;
         int currentOffset = baseOffset + (int)field.Offset;
 
-        // フィールドが無名構造体/共用である場合、再帰的に展開する
+        // フィールドが無名構造体/共用体である場合、再帰的に展開する
         if (fieldType is CppClass nestedCls && string.IsNullOrEmpty(nestedCls.Name))
         {
             foreach (var nestedField in nestedCls.Fields)
             {
-                GenerateField(sb, nestedField, currentOffset, hasUnion, ref containsChar, nestedInlineArrays);
+                // フィールドが共用体の場合はオフセットを加算しない
+                int nextBase = currentOffset;
+                if (parentIsUnion && nestedCls.ClassKind == CppClassKind.Struct)
+                    nextBase = baseOffset;
+
+                GenerateField(
+                    sb,
+                    nestedField,
+                    nextBase,
+                    hasUnion, 
+                    nestedCls.ClassKind == CppClassKind.Union, 
+                    ref containsChar, nestedInlineArrays);
             }
             return;
         }
@@ -657,9 +686,7 @@ public class CSGenerator
         if (cppType is CppPointerType bPtr)
             return GetCSTypeName(bPtr);
 
-        var typeName = cppType.FullName
-            .Replace("const", "")
-            .TrimEnd(['*', '&', ' ']);
+        var typeName = GetPureTypeName(cppType.FullName);
 
         // typedefマッピング
         var tdefName = "";

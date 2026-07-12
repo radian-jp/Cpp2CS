@@ -9,8 +9,6 @@ namespace Cpp2CS;
 
 public class NameConverter
 {
-    public static NameConverter Shared { get; } = new NameConverter();
-
     private readonly Cpp2CSConfig _config;
 
     private readonly HashSet<string> _excludeExact;
