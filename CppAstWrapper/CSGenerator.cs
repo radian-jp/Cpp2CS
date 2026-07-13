@@ -170,22 +170,21 @@ public class CSGenerator
         var constBuilder = new StringBuilder();
 
         // enum の処理
-        foreach (var cppEnum in enums)
+        foreach (var cppEnum in enums.OrderBy(x => x.Name))
         {
             GenerateEnum(constBuilder, cppEnum);
         }
 
-        // 構造体・COMインターフェース作成
-        foreach (var cppClass in classes)
+        // COMインターフェース作成
+        foreach (var cppClass in classes.Where(x => ComHelper.IsComInterface(x)).OrderBy(x => x.Name))
         {
-            if (ComHelper.IsComInterface(cppClass))
-            {
-                GenerateComInterface(interfaceBuilder, cppClass, fields);
-            }
-            else if (cppClass.Fields.Count > 0)
-            {
-                GenerateStruct(structBuilder, cppClass);
-            }
+            GenerateComInterface(interfaceBuilder, cppClass, fields);
+        }
+
+        // 構造体作成
+        foreach (var cppClass in classes.Where(x => !ComHelper.IsComInterface(x)).OrderBy(x => GetDefinedStructName(x)))
+        {
+            GenerateStruct(structBuilder, cppClass);
         }
 
         // CLSID取得
@@ -446,13 +445,17 @@ public class CSGenerator
 
     private bool _isVariant;
 
+    private string GetDefinedStructName(CppClass cppClass)
+    {
+        return _typeDefs.ContainsKey(cppClass.Name) ? _typeDefs[cppClass.Name].FullName : cppClass.Name;
+    }
+
     /// <summary>
     /// 構造体の出力
     /// </summary>
     private void GenerateStruct(StringBuilder sb, CppClass cppClass)
     {
-        var dicTypeDefs = _typeDefs;
-        var structName = dicTypeDefs.ContainsKey(cppClass.Name) ? dicTypeDefs[cppClass.Name].FullName : cppClass.Name;
+        var structName = GetDefinedStructName(cppClass);
 
         // 除外対象は出力しない
         structName = _nameConverter.Convert(structName);
