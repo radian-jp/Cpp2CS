@@ -50,9 +50,15 @@ public sealed class Cpp2CSConfig
         public List<ReplaceInfo> ReplaceRegex { get; set; } = [];
     }
 
+    public sealed class GuidDetectRule
+    {
+        public List<string> Prefixes { get; set; } = [];
+    }
+
     public List<string> Includes { get; set; } = new();
     public List<string> Interfaces { get; set; } = new();
     public string OutputFile { get; set; } = "";
 
     public NameConverterRule NameConverter { get; set; } = new();
+    public GuidDetectRule GuidDetect { get; set; } = new();
 }

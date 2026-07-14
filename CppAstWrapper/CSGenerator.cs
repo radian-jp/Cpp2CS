@@ -120,13 +120,17 @@ public class CSGenerator
         var opts = new CppParserOptions();
         opts.ConfigureForWindowsMsvc(cpu);
         opts.ParserKind = CppParserKind.Cpp;
-        // opt.AutoSquashTypedef = true;
+        // opts.EnableMacros();
+        // opts.AutoSquashTypedef = true;
 
         // パーティション設定
         opts.Defines.Add("WINAPI_PARTITION_DESKTOP");
-        //opt.Defines.Add("WINAPI_PARTITION_APP");
+        opts.Defines.Add("WINAPI_PARTITION_APP");
         opts.Defines.Add("WINAPI_PARTITION_PC_APP");
-        //opt.Defines.Add("WINAPI_PARTITION_GAMES");
+        opts.Defines.Add("WINAPI_PARTITION_GAMES");
+        opts.Defines.Add("_WIN32_WINNT_WIN7=0x0601");
+        opts.Defines.Add("_WIN32_WINNT_WIN8=0x0602");
+        opts.Defines.Add("_WIN32_WINNT_WIN10=0x0A00");
 
         opts.Defines.Add($"WINVER=0x{winver:X4}");
         opts.Defines.Add($"_WIN32_WINNT=0x{winver:X4}");
@@ -175,6 +179,9 @@ public class CSGenerator
             GenerateEnum(constBuilder, cppEnum);
         }
 
+        // GUID群出力
+        var guids = ComHelper.GetGuids(fields);
+
         // COMインターフェース作成
         foreach (var cppClass in classes.Where(x => ComHelper.IsComInterface(x)).OrderBy(x => x.Name))
         {
@@ -186,9 +193,6 @@ public class CSGenerator
         {
             GenerateStruct(structBuilder, cppClass);
         }
-
-        // CLSID取得
-        var dicClsid = ComHelper.GetCLSID(fields);
 
         var sb = new StringBuilder(constBuilder.Length + interfaceBuilder.Length + structBuilder.Length + 1000);
         sb.Append("""
@@ -202,13 +206,13 @@ public class CSGenerator
         sb.AppendLine("// --- Constants ---");
         sb.Append(constBuilder);
 
-        if( dicClsid.Count > 0 )
+        if( guids.Count > 0 )
         {
             sb.AppendLine("""
-                public static class CLSID
+                public static class Guids
                 {
                 """);
-            foreach(var entry in dicClsid.OrderBy(x=>x.Key))
+            foreach(var entry in guids.OrderBy(x=>x.Key))
             {
                 sb.AppendLine($"    public static Guid {entry.Key} = new (\"{entry.Value}\");");
             }
@@ -443,8 +447,6 @@ public class CSGenerator
             && cppClass.Fields[0].Name == "unused";
     }
 
-    private bool _isVariant;
-
     private string GetDefinedStructName(CppClass cppClass)
     {
         return _typeDefs.ContainsKey(cppClass.Name) ? _typeDefs[cppClass.Name].FullName : cppClass.Name;
@@ -514,8 +516,6 @@ public class CSGenerator
         sb.AppendLine($"[StructLayout({layout}{pack}{charSet})]");
         sb.AppendLine($"public struct {structName}");
         sb.Append(sbBody.ToString());
-
-        _isVariant = false;
     }
 
     private static string MakeArrayStructName(string baseName, int size)

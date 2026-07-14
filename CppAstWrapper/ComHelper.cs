@@ -1,4 +1,6 @@
-﻿using CppAst;
+﻿using Cpp2CS;
+using CppAst;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace CppAstWrapper;
@@ -35,15 +37,22 @@ internal class ComHelper
         return "";
     }
 
+    private readonly static string[] _cppGuidTypes = { "GUID", "CLSID", "IID" };
+
     /// <summary>
-    /// CppFieldからCLSIDを抽出
+    /// CppFieldからGUIDを抽出
     /// </summary>
-    public static Dictionary<string, string> GetCLSID(CppField[] fields)
+    public static Dictionary<string, string> GetGuids(CppField[] fields)
     {
+        var cfg = Cpp2CSConfig.Load();
+        var prefixes = cfg.GuidDetect.Prefixes;
         Dictionary<string, string> dic = new();
-        foreach (var field in fields)
+        var fieldsGuid = fields
+            .Where(x => _cppGuidTypes.Any(cppType => x.Type.FullName.StartsWith(cppType)))
+            .ToArray();
+        foreach (var field in fieldsGuid)
         {
-            if (!field.Name.StartsWith("CLSID_"))
+            if (!prefixes.Any(prefix => field.Name.StartsWith(prefix)))
                 continue;
 
             string clsName = field.Name;
@@ -153,10 +162,51 @@ internal class ComHelper
 
     public static string FormatGuid(string? strGuid)
     {
-        // Parse可能ならそのまま整形して返す
-        if (Guid.TryParse(strGuid, out Guid parsedGuid))
-            return parsedGuid.ToString("D").ToUpper();
+        if (string.IsNullOrWhiteSpace(strGuid))
+            return "";
+
+        // Guid.TryParseできる形式はそのまま
+        if (Guid.TryParse(strGuid, out var guid))
+            return guid.ToString("D").ToUpperInvariant();
+
+        // C++ GUID初期化子から変換
+        if (TryParseCppGuid(strGuid, out guid))
+            return guid.ToString("D").ToUpperInvariant();
 
         return "";
+    }
+
+    private static bool TryParseCppGuid(string value, out Guid guid)
+    {
+        guid = Guid.Empty;
+        var nums = Regex.Matches(value, @"0x[0-9A-Fa-f]+|\d+")
+                        .Select(m => ParseUInt(m.Value))
+                        .ToArray();
+        if (nums.Length != 11)
+            return false;
+
+        guid = new Guid(
+            (int)nums[0],
+            (short)nums[1],
+            (short)nums[2],
+            (byte)nums[3],
+            (byte)nums[4],
+            (byte)nums[5],
+            (byte)nums[6],
+            (byte)nums[7],
+            (byte)nums[8],
+            (byte)nums[9],
+            (byte)nums[10]);
+
+        return true;
+    }
+
+    private static uint ParseUInt(string s)
+    {
+        s = s.Trim();
+
+        return s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? uint.Parse(s[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture)
+            : uint.Parse(s, CultureInfo.InvariantCulture);
     }
 }
