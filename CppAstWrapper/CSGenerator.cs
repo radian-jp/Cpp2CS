@@ -1,6 +1,7 @@
 ﻿using Cpp2CS;
 using CppAst;
 using System.Text;
+using System.Runtime.InteropServices;
 
 namespace CppAstWrapper;
 
@@ -8,6 +9,8 @@ public class CSGenerator
 {
     public string[] Messages
         => _compilation.Diagnostics.Messages.Select(x => x.ToString()).ToArray();
+
+    private static Cpp2CSConfig _configApp = Cpp2CSConfig.Load();
 
     private CppCompilation _compilation;
     private CppFunction[] _functions;
@@ -83,7 +86,7 @@ public class CSGenerator
             .ToArray();
 
         var typeDefs = sys.Typedefs.Union(compilation.Typedefs);
-        var targetTypeKinds = new[] { CppTypeKind.StructOrClass, CppTypeKind.Enum };            
+        var targetTypeKinds = new[] { CppTypeKind.StructOrClass, CppTypeKind.Enum };
         _typeDefs = typeDefs
             .Where(x => targetTypeKinds.Contains(x.ElementType.TypeKind))
             .GroupBy(x => x.ElementType.FullName)
@@ -145,33 +148,53 @@ public class CSGenerator
         return opts;
     }
 
-    public StringBuilder GenerateSource(IReadOnlyList<string> searchNames)
+    public StringBuilder GenerateSource()
     {
+        var dllRule = _configApp.DllImport;
         var enums = new List<(string Name, CppEnum Element)>();
-        var functions = _functions;
         var classes = _classes;
         var fields = _fields;
 
-        if ( searchNames.Count > 0)
-        {
-            // 検索対象の型名を抽出
-            var dicElements = new Dictionary<string, CppElement>();
-            foreach (var name in searchNames)
-            {
-                DeepSearchType(dicElements, _compilation.System, name);
-                DeepSearchType(dicElements, _compilation, name);
-            }
+        // DLLインポート対象の関数
+        var importFuncExacts = _configApp.DllImport.DllInfos.SelectMany(
+            (dllInfo) => dllInfo.FunctionExact.Select(f => f)
+        );
+        var importFuncPrefixes = _configApp.DllImport.DllInfos.SelectMany(
+            (dllInfo) => dllInfo.FunctionPrefixes.Select(f => f)
+        );
+        var importFuncs = _functions.Where(
+            fnc =>
+                importFuncExacts.Any(fncExact => fnc.Name.Equals(fncExact, StringComparison.Ordinal) ||
+                importFuncPrefixes.Any(fncPrefix => fnc.Name.StartsWith(fncPrefix, StringComparison.Ordinal))
+            )
+        );
 
-            enums.AddRange(
-                dicElements.Where(x => x.Value is CppEnum)
-                    .Select(x=>(x.Key, (CppEnum)x.Value))
-            );
-            classes = classes.Where(x => dicElements.Keys.Contains(x.FullName)).ToArray();
+        // 関数の型抽出
+        var dicElements = new Dictionary<string, CppElement>();
+        foreach (var fnc in importFuncs)
+        {
+            DeepSearchType(dicElements, _compilation.System, fnc.Name);
+            DeepSearchType(dicElements, _compilation, fnc.Name);
         }
+
+        // COMインターフェースの型抽出
+        foreach (var comif in _configApp.ComInterfaces)
+        {
+            DeepSearchType(dicElements, _compilation.System, comif);
+            DeepSearchType(dicElements, _compilation, comif);
+        }
+
+        // DeepSearchTypeで抽出された型からenumと構造体を抽出
+        enums.AddRange(
+            dicElements.Where(x => x.Value is CppEnum)
+                .Select(x => (x.Key, (CppEnum)x.Value))
+        );
+        classes = classes.Where(x => dicElements.Keys.Contains(x.FullName)).ToArray();
 
         var interfaceBuilder = new StringBuilder();
         var structBuilder = new StringBuilder();
         var constBuilder = new StringBuilder();
+        var dllImportBuilder = new StringBuilder();
 
         // enum の処理
         foreach (var cppEnum in enums.OrderBy(x => x.Name))
@@ -180,12 +203,29 @@ public class CSGenerator
         }
 
         // GUID群出力
-        var guids = ComHelper.GetGuids(fields);
+        GenerateGuids(constBuilder, fields);
 
         // COMインターフェース作成
         foreach (var cppClass in classes.Where(x => ComHelper.IsComInterface(x)).OrderBy(x => x.Name))
         {
             GenerateComInterface(interfaceBuilder, cppClass, fields);
+        }
+
+        // DLLインポート作成
+        foreach (var dllInfo in dllRule.DllInfos)
+        {
+            var functions = _functions
+                .Where(f => IsDllFunction(f, dllInfo))
+                .ToArray();
+
+            if (functions.Length == 0)
+                continue;
+
+            GenerateDllClass(
+                dllImportBuilder,
+                dllRule,
+                dllInfo,
+                functions);
         }
 
         // 構造体作成
@@ -199,33 +239,17 @@ public class CSGenerator
             using System;
             using System.Runtime.InteropServices;
             using System.Runtime.CompilerServices;
-            using RadianTools.Interop.Windows;
             """);
 
         sb.AppendLine();
         sb.AppendLine("// --- Constants ---");
         sb.Append(constBuilder);
-
-        if( guids.Count > 0 )
-        {
-            sb.AppendLine("""
-                public static class Guids
-                {
-                """);
-            foreach(var entry in guids.OrderBy(x=>x.Key))
-            {
-                sb.AppendLine($"    public static Guid {entry.Key} = new (\"{entry.Value}\");");
-            }
-            sb.AppendLine("}");
-            sb.AppendLine();
-        }
-
+        sb.AppendLine("// --- DllImport ---");
+        sb.Append(dllImportBuilder);
         sb.AppendLine("// --- COM Interfaces ---");
         sb.Append(interfaceBuilder);
-        sb.AppendLine();
         sb.AppendLine("// --- Structs ---");
         sb.Append(structBuilder);
-
         return sb;
     }
 
@@ -357,12 +381,12 @@ public class CSGenerator
 
         // 除外対象は出力しない
         csName = _nameConverter.Convert(csName);
-        if ( csName==null )
+        if (csName == null)
             return;
 
         string typeSuffix = (csName == "int") ? "" : $" : {csName}";
 
-        sb.AppendLine($"public enum {displayName}{typeSuffix}");
+        sb.AppendLine($"{_configApp.AccessModifier} enum {displayName}{typeSuffix}");
         sb.AppendLine("{");
         foreach (var item in cppEnum.Items)
         {
@@ -370,6 +394,25 @@ public class CSGenerator
         }
         sb.AppendLine("}");
         sb.AppendLine("");
+    }
+
+    void GenerateGuids(StringBuilder sb, CppField[] fields)
+    {
+        var guids = ComHelper.GetGuids(fields);
+        if (guids.Count > 0)
+        {
+            sb.AppendLine(
+                $$"""
+                {{_configApp.AccessModifier}} static class Guids
+                {
+                """);
+            foreach (var entry in guids.OrderBy(x => x.Key))
+            {
+                sb.AppendLine($"    public static Guid {entry.Key} = new (\"{entry.Value}\");");
+            }
+            sb.AppendLine("}");
+            sb.AppendLine();
+        }
     }
 
     void GenerateComInterface(StringBuilder sb, CppClass cls, CppField[] fields)
@@ -383,11 +426,11 @@ public class CSGenerator
 
         // IID取得
         string? iid = ComHelper.GetIID(cls);
-        if( string.IsNullOrEmpty(iid) )
+        if (string.IsNullOrEmpty(iid))
         {
             var iidName = $"IID_{name}";
             var iidField = fields.Where(f => f.Name == iidName).FirstOrDefault();
-            iid = iidField !=null ? ComHelper.FormatGuid(Convert.ToString(iidField.InitExpression)) : null;
+            iid = iidField != null ? ComHelper.FormatGuid(Convert.ToString(iidField.InitExpression)) : null;
         }
 
         string iidValue;
@@ -396,9 +439,10 @@ public class CSGenerator
         else
             iidValue = "throw new NotImplementedException()";
 
-        sb.AppendLine($$"""
+        sb.AppendLine(
+            $$"""
             [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]                
-            public unsafe struct {{name}} : IComObj<{{name}}>
+            {{_configApp.AccessModifier}} unsafe struct {{name}} : IComObj<{{name}}>
             {
                 private readonly void** _pVTable;
 
@@ -438,6 +482,133 @@ public class CSGenerator
 
         sb.AppendLine("}");
         sb.AppendLine();
+        sb.AppendLine();
+    }
+
+    private bool IsDllFunction(
+        CppFunction func,
+        Cpp2CSConfig.DllImportRule.DllInfo dll)
+    {
+        if (dll.FunctionExact.Contains(func.Name))
+            return true;
+
+        foreach (var prefix in dll.FunctionPrefixes)
+        {
+            if (func.Name.StartsWith(prefix))
+                return true;
+        }
+
+        return false;
+    }
+
+    private void GenerateDllClass(
+        StringBuilder sb,
+        Cpp2CSConfig.DllImportRule rule,
+        Cpp2CSConfig.DllImportRule.DllInfo dllInfo,
+        IReadOnlyList<CppFunction> functions)
+    {
+        if (functions.Count == 0)
+            return;
+
+        // "kernel32.dll" → "Kernel32"
+        string className = Path.GetFileNameWithoutExtension(dllInfo.DllName);
+        className = char.ToUpperInvariant(className[0]) + className.Substring(1);
+
+        sb.AppendLine($"{_configApp.AccessModifier} static partial class {className}");
+        sb.AppendLine("{");
+
+        var funcs = functions.OrderBy(f => f.Name).ToArray();
+        for (int i = 0; i < funcs.Length; i++)
+        {
+            var func = funcs[i];
+
+            // UnicodeOnly の場合は ANSI 版を除外
+            if (rule.UnicodeOnly &&
+                func.Name.EndsWith("A", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (i > 0)
+                sb.AppendLine();
+
+            GenerateDllImport(
+                sb,
+                func,
+                rule,
+                dllInfo);
+        }
+
+        sb.AppendLine("}");
+        sb.AppendLine();
+    }
+
+    private void GenerateDllImport(
+        StringBuilder sb,
+        CppFunction func,
+        Cpp2CSConfig.DllImportRule rule,
+        Cpp2CSConfig.DllImportRule.DllInfo dll)
+    {
+        var name = _nameConverter.Convert(func.Name);
+        if (name == null)
+            return;
+
+        string returnType = GetCSTypeName(func.ReturnType);
+        var parameters = func.Parameters
+            .Select((p, i) =>
+            {
+                var type = GetCSTypeName(p.Type);
+                var paramName =
+                    string.IsNullOrWhiteSpace(p.Name)
+                    ? $"arg{i}"
+                    : p.Name;
+
+                return $"{type} {paramName}";
+            })
+            .ToArray();
+
+        bool unsafeMethod =
+            returnType.Contains("*") ||
+            parameters.Any(x => x.Contains("*"));
+
+        string unsafeText =
+            unsafeMethod ? "unsafe " : "";
+
+        if (rule.UseLibraryImport)
+        {
+            if (dll.CallConv == CallingConvention.Cdecl)
+            {
+                sb.AppendLine("    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]");
+            }
+            else if (dll.CallConv == CallingConvention.StdCall)
+            {
+                sb.AppendLine("    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvStdcall) })]");
+            }
+
+            string marshalling =
+                rule.UnicodeOnly
+                ? ", StringMarshalling = StringMarshalling.Utf16"
+                : "";
+
+            sb.AppendLine(
+                $"""
+                    [LibraryImport("{dll.DllName}"{marshalling})]
+                    public static {unsafeText}partial {returnType} {name}({string.Join(", ", parameters)});
+                """);
+        }
+        else
+        {
+            string charset =
+                rule.UnicodeOnly
+                ? "Unicode"
+                : "Ansi";
+
+            sb.AppendLine(
+                $"""
+                    [DllImport("{dll.DllName}", CallingConvention = CallingConvention.{dll.CallConv}, CharSet = CharSet.{charset}, ExactSpelling = true)]
+                    public static {unsafeText}extern {returnType} {name}({string.Join(", ", parameters)});
+                """);
+        }
     }
 
     private static bool IsHandle(CppClass cppClass)
@@ -479,8 +650,8 @@ public class CSGenerator
         foreach (var field in cppClass.Fields)
         {
             GenerateField(
-                sbBody, 
-                field, 
+                sbBody,
+                field,
                 0,
                 hasUnion,
                 (field.Type is CppClass cls && cls.ClassKind == CppClassKind.Union),
@@ -514,7 +685,7 @@ public class CSGenerator
 
         //　構造体出力
         sb.AppendLine($"[StructLayout({layout}{pack}{charSet})]");
-        sb.AppendLine($"public struct {structName}");
+        sb.AppendLine($"{_configApp.AccessModifier} struct {structName}");
         sb.Append(sbBody.ToString());
     }
 
@@ -524,7 +695,7 @@ public class CSGenerator
     private void GenerateField(
         StringBuilder sb,
         CppField field,
-        int baseOffset, 
+        int baseOffset,
         bool hasUnion,
         bool parentIsUnion,
         ref bool containsChar,
@@ -547,8 +718,8 @@ public class CSGenerator
                     sb,
                     nestedField,
                     nextBase,
-                    hasUnion, 
-                    nestedCls.ClassKind == CppClassKind.Union, 
+                    hasUnion,
+                    nestedCls.ClassKind == CppClassKind.Union,
                     ref containsChar, nestedInlineArrays);
             }
             return;
@@ -560,7 +731,7 @@ public class CSGenerator
         if (fieldType is CppArrayType arrayType)
         {
             string elementType = GetCSTypeName(arrayType.ElementType);
-            if (elementType.Trim("*").Equals("char", StringComparison.Ordinal))
+            if (elementType.Trim('*').Equals("char", StringComparison.Ordinal))
                 containsChar = true;
 
             // fixed可能な型かチェックし、可能ならfixed配列を出力
@@ -588,7 +759,7 @@ public class CSGenerator
         else
         {
             string typeName = GetCSTypeName(fieldType);
-            if (typeName.Trim("*").Equals("char", StringComparison.Ordinal))
+            if (typeName.Trim('*').Equals("char", StringComparison.Ordinal))
                 containsChar = true;
 
             // 無名フィールド対策

@@ -26,7 +26,7 @@ unsafe class Program
             Console.WriteLine($"C++ソース構造解析終了");
 
             Console.WriteLine($"C#ソース生成開始");
-            var source = generator.GenerateSource(config.Interfaces);
+            var source = generator.GenerateSource();
 
             var outPath = Path.GetFullPath(config.OutputFile);
             var outDir = Path.GetDirectoryName(outPath);

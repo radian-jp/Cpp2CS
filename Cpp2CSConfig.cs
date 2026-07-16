@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Cpp2CS;
 
@@ -22,7 +24,8 @@ public sealed class Cpp2CSConfig
             new JsonSerializerOptions
             {
                 ReadCommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true
+                AllowTrailingCommas = true,
+                Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
             })
             ?? throw new InvalidOperationException($"{FileName} の読み込みに失敗しました。");
 
@@ -55,10 +58,28 @@ public sealed class Cpp2CSConfig
         public List<string> Prefixes { get; set; } = [];
     }
 
+    public sealed class DllImportRule
+    {
+        public class DllInfo
+        {
+            public string DllName { get; set; } = "";
+            public CallingConvention CallConv { get; set; } = CallingConvention.StdCall;
+            public List<string> FunctionPrefixes { get; set; } = [];
+            public List<string> FunctionExact { get; set; } = [];
+        }
+
+        public bool UseLibraryImport { get; set; } = true;
+        public bool UnicodeOnly { get; set; } = true;
+        public List<DllInfo> DllInfos { get; set; } = [];
+    }
+
+    public string AccessModifier { get; set; } = "public";
+    public bool GenerateComUtilityType { get; set; } = true;
     public List<string> Includes { get; set; } = new();
-    public List<string> Interfaces { get; set; } = new();
+    public List<string> ComInterfaces { get; set; } = new();
     public string OutputFile { get; set; } = "";
 
     public NameConverterRule NameConverter { get; set; } = new();
     public GuidDetectRule GuidDetect { get; set; } = new();
+    public DllImportRule DllImport { get; set; } = new();
 }

@@ -1,32 +1,49 @@
 {
+  "AccessModifier": "public",
+  "GenerateComUtilityType": true,
   "Includes": [
-    "<windows.h>",
-    "<objidl.h>",
-    "<shobjidl_core.h>",
-    "<commoncontrols.h>"
+    "<initguid.h>",
+    "<mfapi.h>",
+    "<mfidl.h>",
+    "<mfreadwrite.h>"
   ],
-  "Interfaces": [
-    "IKnownFolderManager",
-    "IEnumIDList",
-    "IKnownFolder",
-    "IBindCtx",
-    "IEnumString",
-    "IShellFolder",
-    "IImageList",
-    "IShellItemImageFactory"
-  ],
-  "OutputFile": "./ComStructs.cs",
+  "OutputFile": "./CppTypes.cs",
   "NameConverter": {
     "ExcludeExact": [
       "HWND__",
       "HBITMAP__",
       "HDC__",
       "HICON__"
-    ],
-    "ExcludeContains": [],
-    "ExcludeRegex": [],
-    "ReplaceExact": [],
-    "ReplaceContains": [],
-    "ReplaceRegex": []
+    ]
+  },
+  "GuidDetect": {
+    "Prefixes": [
+      "CLSID_",
+      "MF_",
+      "MFMediaType_",
+      "MFVideoFormat_"
+    ]
+  },
+  "DllImport": {
+    "UseLibraryImport": true,
+    "UnicodeOnly": true,
+    "DllInfos": [
+      {
+        "DllName": "mfplat.dll",
+        "FunctionExact": [
+          "MFStartup",
+          "MFShutdown",
+          "MFCreateAttributes",
+          "MFCreateMediaType"
+        ]
+      },
+      {
+        "DllName": "mfreadwrite.dll",
+        "FunctionPrefixes": [
+          "MFCreateSourceReaderFromURL",
+          "MFCreateSourceReaderFromByteStream"
+        ]
+      }
+    ]
   }
 }
