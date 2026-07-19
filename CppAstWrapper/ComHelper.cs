@@ -42,19 +42,15 @@ internal class ComHelper
     /// <summary>
     /// CppFieldからGUIDを抽出
     /// </summary>
-    public static Dictionary<string, string> GetGuids(CppField[] fields)
+    public static Dictionary<string, string> GetGuids(List<CppField> fields)
     {
         var cfg = Cpp2CSConfig.Load();
-        var prefixes = cfg.GuidDetect.Prefixes;
         Dictionary<string, string> dic = new();
         var fieldsGuid = fields
             .Where(x => _cppGuidTypes.Any(cppType => x.Type.FullName.StartsWith(cppType)))
             .ToArray();
         foreach (var field in fieldsGuid)
         {
-            if (!prefixes.Any(prefix => field.Name.StartsWith(prefix)))
-                continue;
-
             string clsName = field.Name;
             if (dic.ContainsKey(clsName))
                 continue;
@@ -63,6 +59,7 @@ internal class ComHelper
             if (!string.IsNullOrEmpty(clsid))
             {
                 dic[clsName] = clsid;
+                fields.Remove(field);
                 continue;
             }
 
@@ -108,6 +105,7 @@ internal class ComHelper
                     }
 
                     dic[clsName] = clsid;
+                    fields.Remove(field);
                 }
             }
             catch

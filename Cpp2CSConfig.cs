@@ -1,9 +1,7 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Text;
+﻿using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using static Cpp2CS.Cpp2CSConfig.ExcludeRule;
 
 namespace Cpp2CS;
 
@@ -36,7 +34,14 @@ public sealed class Cpp2CSConfig
         return config;
     }
 
-    public sealed class NameConverterRule
+    public sealed class ExcludeRule
+    {
+        public List<string> ExactList { get; set; } = [];
+        public List<string> ContainsList { get; set; } = [];
+        public List<string> RegexList { get; set; } = [];
+    }
+
+    public sealed class ReplaceRule
     {
         public class ReplaceInfo
         {
@@ -44,18 +49,7 @@ public sealed class Cpp2CSConfig
             public string After { get; set; } = "";
         }
 
-        public List<string> ExcludeExact { get; set; } = [];
-        public List<string> ExcludeContains { get; set; } = [];
-        public List<string> ExcludeRegex { get; set; } = [];
-
-        public List<ReplaceInfo> ReplaceExact { get; set; } = [];
-        public List<ReplaceInfo> ReplaceContains { get; set; } = [];
-        public List<ReplaceInfo> ReplaceRegex { get; set; } = [];
-    }
-
-    public sealed class GuidDetectRule
-    {
-        public List<string> Prefixes { get; set; } = [];
+        public List<ReplaceInfo> ExactList { get; set; } = [];
     }
 
     public sealed class DllImportRule
@@ -64,8 +58,8 @@ public sealed class Cpp2CSConfig
         {
             public string DllName { get; set; } = "";
             public CallingConvention CallConv { get; set; } = CallingConvention.StdCall;
-            public List<string> FunctionPrefixes { get; set; } = [];
-            public List<string> FunctionExact { get; set; } = [];
+            public List<string> FindPrefix { get; set; } = [];
+            public List<string> FindExact { get; set; } = [];
         }
 
         public bool UseLibraryImport { get; set; } = true;
@@ -73,13 +67,21 @@ public sealed class Cpp2CSConfig
         public List<DllInfo> DllInfos { get; set; } = [];
     }
 
+    public sealed class MakeValueTypeRule
+    {
+        public List<string> IntPtrValues { get; set; } = new();
+        public List<string> Uint32Values { get; set; } = new();
+    }
+
     public string AccessModifier { get; set; } = "public";
+    public string Namespace { get; set; } = "";
     public bool GenerateComUtilityType { get; set; } = true;
     public List<string> Includes { get; set; } = new();
     public List<string> ComInterfaces { get; set; } = new();
     public string OutputFile { get; set; } = "";
 
-    public NameConverterRule NameConverter { get; set; } = new();
-    public GuidDetectRule GuidDetect { get; set; } = new();
+    public ExcludeRule Exclude { get; set; } = new();
+    public ReplaceRule Replace { get; set; } = new();
     public DllImportRule DllImport { get; set; } = new();
+    public MakeValueTypeRule MakeValueType { get; set; } = new();
 }

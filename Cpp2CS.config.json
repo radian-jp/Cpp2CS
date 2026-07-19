@@ -1,27 +1,37 @@
 {
   "AccessModifier": "public",
+  "Namespace": "RadianTools.Interop.Windows",
   "GenerateComUtilityType": true,
   "Includes": [
+    "<sdkddkver.h>",
     "<initguid.h>",
-    "<mfapi.h>",
-    "<mfidl.h>",
-    "<mfreadwrite.h>"
+    "<shlobj_core.h>",
+    "<shellapi.h>",
+    "<shlwapi.h>",
+    "<commoncontrols.h>",
+    "<knownfolders.h>"
+  ],
+  "ComInterfaces": [
+    "IImageList",
+    "IKnownFolderManager",
+    "IShellItem",
+    "IShellItemImageFactory"
   ],
   "OutputFile": "./CppTypes.cs",
-  "NameConverter": {
-    "ExcludeExact": [
+  "Exclude": {
+    "ExactList": [
       "HWND__",
       "HBITMAP__",
       "HDC__",
       "HICON__"
     ]
   },
-  "GuidDetect": {
-    "Prefixes": [
-      "CLSID_",
-      "MF_",
-      "MFMediaType_",
-      "MFVideoFormat_"
+  "Replace": {
+    "ExactList": [
+      {
+        "Before": "GPFIDL_FLAGS",
+        "After": "GPFIDL"
+      }
     ]
   },
   "DllImport": {
@@ -29,21 +39,50 @@
     "UnicodeOnly": true,
     "DllInfos": [
       {
-        "DllName": "mfplat.dll",
-        "FunctionExact": [
-          "MFStartup",
-          "MFShutdown",
-          "MFCreateAttributes",
-          "MFCreateMediaType"
+        "DllName": "shell32.dll",
+        "FindExact": [
+          "SHBindToObject",
+          "SHGetPathFromIDListEx",
+          "SHGetFileInfoW",
+          "SHGetImageList",
+          "SHGetKnownFolderIDList",
+          "SHGetNameFromIDList",
+          "ILCombine",
+          "ILCreateFromPathW",
+          "ILGetSize",
+          "ILIsEqual"
         ]
       },
       {
-        "DllName": "mfreadwrite.dll",
-        "FunctionPrefixes": [
-          "MFCreateSourceReaderFromURL",
-          "MFCreateSourceReaderFromByteStream"
+        "DllName": "shlwapi.dll",
+        "FindExact": [
+          "StrCmpLogicalW"
+        ]
+      },
+      {
+        "DllName": "gdi32.dll",
+        "FindExact": [
+          "DeleteObject",
+          "GetDIBits"
+        ]
+      },
+      {
+        "DllName": "user32.dll",
+        "FindExact": [
+          "GetIconInfo",
+          "GetDC",
+          "ReleaseDC"
         ]
       }
+    ]
+  },
+  "MakeValueType": {
+    "IntPtrValues": [
+      "HANDLE",
+      "HBITMAP",
+      "HDC",
+      "HWND",
+      "HICON"
     ]
   }
 }
