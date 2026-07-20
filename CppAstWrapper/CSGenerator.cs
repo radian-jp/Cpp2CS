@@ -108,6 +108,8 @@ public class CSGenerator
                 sys.Functions
                 .Union(compilation.Functions)
             )
+            .GroupBy(x => x.Name)
+            .Select(x => x.Last())
             .OrderBy(x=>x.Name)
             .ToList();
 
@@ -116,6 +118,8 @@ public class CSGenerator
                 sys.Classes
                 .Union(compilation.Classes)
             )
+            .GroupBy(x => x.Name)
+            .Select(x => x.Last())
             .OrderBy(x => x.Name)
             .ToList();
 
@@ -124,6 +128,8 @@ public class CSGenerator
                 sys.Fields
                 .Union(compilation.Fields)
             )
+            .GroupBy(x => x.Name)
+            .Select(x => x.Last())
             .OrderBy(x => x.Name)
             .ToList();
 
@@ -133,7 +139,7 @@ public class CSGenerator
                 .Union(compilation.Macros)
             )
             .GroupBy(x => x.Name)
-            .Select(x => x.Last() )
+            .Select(x => x.Last())
             .OrderBy(x => x.Name)
             .ToList();
 
@@ -154,6 +160,8 @@ public class CSGenerator
             _excludeFilter.Execute(
                 enums
             )
+            .GroupBy(x => x.Name)
+            .Select(x => x.Last())
             .OrderBy(x => x.Name)
             .ToList();
 
