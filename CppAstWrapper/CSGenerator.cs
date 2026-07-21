@@ -11,6 +11,7 @@ namespace CppAstWrapper;
 public class CSGenerator
 {
     record ValueTypeInfo(string Name, string TypeName);
+    record MacroInfo(string Name, object Value, Type Type);
 
     public string[] Messages
         => _compilation.Diagnostics.Messages.Select(x => x.ToString()).ToArray();
@@ -26,6 +27,7 @@ public class CSGenerator
 
     private Dictionary<string, CppTypedef> _typeDefs;
     private Dictionary<string, (string Name, CppEnum Element)> _mapEnumNames;
+    private List<CppEnum> _constantsEnums;
 
     private readonly ExcludeFilter _excludeFilter = new();
 
@@ -143,18 +145,10 @@ public class CSGenerator
             .OrderBy(x => x.Name)
             .ToList();
 
-        var enums = sys.Enums.Union(compilation.Enums);
+        var enums = sys.Enums.Union(compilation.Enums).ToList();
 
-        // 無名enumに要素から名前をつける
-        foreach (var enm in enums)
-        {
-            if (!string.IsNullOrEmpty(enm.Name))
-                continue;
-
-            var item = enm.Items.FirstOrDefault(i => i.Name.IndexOf('_') > 0);
-            if (item != null)
-                enm.Name = item.Name[..item.Name.IndexOf('_')];
-        }
+        // enum名を修正する
+        _constantsEnums = FixEnumNames(enums);
 
         _enums =
             _excludeFilter.Execute(
@@ -165,12 +159,9 @@ public class CSGenerator
             .OrderBy(x => x.Name)
             .ToList();
 
-        var typeDefs =
-            _excludeFilter.Execute(
-                sys.Typedefs.Union(compilation.Typedefs)
-            );
         var targetTypeKinds = new[] { CppTypeKind.StructOrClass, CppTypeKind.Enum };
-        _typeDefs = typeDefs
+        _typeDefs = sys.Typedefs
+            .Union(compilation.Typedefs)
             .Where(x => targetTypeKinds.Contains(x.ElementType.TypeKind))
             .GroupBy(x => x.ElementType.FullName)
             .ToDictionary(g => g.Key, g => g.Last());
@@ -181,27 +172,28 @@ public class CSGenerator
             {
                 var entries = new List<(string Key, (string Name, CppEnum Enum) Value)>();
 
-                // 出力名を決定
-                var name = e.Name.StartsWith("_")
-                    ? e.Name.Substring(1)
-                    : e.Name;
-
+                // まずtypedef名があれば取り出す
+                var name = e.Name;
                 if (_typeDefs.TryGetValue(e.FullName, out var typedef))
                 {
                     name = typedef.FullName;
                 }
 
-                // 通常のマッピング
-                entries.Add((e.FullName, (name, e)));
-                entries.Add((name, (name, e)));
+                // 修正名を作成(enumのNameも修正する)
+                // "tag" と "_" で始まる場合除去する
+                var fixName = name.StartsWith("tag") ? name[3..] : name;
+                fixName = new string(fixName.TrimStart("_"));
+                e.Name = fixName;
+
+                // 修正前名と修正後名のマッピング追加
+                entries.Add((name, (fixName, e)));
+                entries.Add((fixName, (fixName, e)));
                 return entries;
             })
             .GroupBy(x => x.Key)
             .ToDictionary(
                 g => g.Key,
                 g => g.Last().Value);
-
-        var names = _mapEnumNames.Keys.OrderBy(x=>x).ToArray();
     }
 
     public static CppParserOptions OptionsForWinDesktop(CppTargetCpu cpu = CppTargetCpu.X86_64, int winver = 0x0A00)
@@ -237,7 +229,7 @@ public class CSGenerator
     public StringBuilder GenerateSource()
     {
         var dllRule = _configApp.DllImport;
-        var enums = new List<(string Name, CppEnum Element)>();
+        var enums = _enums.Select(x => (x.Name, x)).ToList();
         var classes = _classes;
         var fields = _fields;
         var macros = _macros;
@@ -271,12 +263,8 @@ public class CSGenerator
             DeepSearchType(dicElements, _compilation, comif);
         }
 
-        // DeepSearchTypeで抽出された型からenumと構造体を抽出
-        enums.AddRange(
-            dicElements.Where(x => x.Value is CppEnum)
-                .Select(x => (x.Key, (CppEnum)x.Value))
-        );
-        classes = classes.Where(x => dicElements.Keys.Contains(x.FullName)).ToList();
+        // DeepSearchTypeで抽出された型から構造体を抽出
+        classes = classes.Where(x => dicElements.Keys.Contains(x.Name)).ToList();
 
         // GUID群作成
         var guidBuilder = new StringBuilder();
@@ -284,7 +272,7 @@ public class CSGenerator
 
         // const作成
         var constBuilder = new StringBuilder();
-        GenerateConstants(constBuilder, macros);
+        GenerateConstants(constBuilder, macros, _constantsEnums);
 
         // enum 作成
         var enumBuilder = new StringBuilder();
@@ -533,8 +521,6 @@ public class CSGenerator
         }
     }
 
-    record MacroInfo(string Name, object Value, Type Type);
-
     private static readonly Regex NumberLiteralRegex =
         new(@"(?:0X[0-9A-F]+|\d+)(ULL|LLU|UL|LU|LL|U|L)?",
             RegexOptions.Compiled);
@@ -588,12 +574,18 @@ public class CSGenerator
         return null;
     }
 
+    private static readonly HashSet<char> _charsBitOp = new HashSet<char> { '<', '>', '|', '&', '^', '~' };
+
     static IEnumerable<MacroInfo> ParseValueMacro(IEnumerable<CppMacro> macros)
     {
         foreach (var macro in macros)
         {
             // "_" 開始はほぼプリプロセッサ関係
             if (macro.Name.StartsWith("_"))
+                continue;
+
+            // TODO: ビット演算マクロは現在非対応
+            if (macro.Value.Any(_charsBitOp.Contains))
                 continue;
 
             var value = macro.Value.Trim();
@@ -760,19 +752,50 @@ public class CSGenerator
         }
     }
 
-    private void GenerateConstants(
+    private static void GenerateConstants(
         StringBuilder sb,
-        List<CppMacro> macros
+        List<CppMacro> macros,
+        List<CppEnum> constantsEnums
     )
     {
-        var parsedMacros = ParseValueMacro(macros).ToArray();
+        var parsedMacros = ParseValueMacro(macros).ToList();
+        foreach(var enm in constantsEnums)
+        {
+            Type enmType;
+            switch(enm.SizeOf)
+            {
+                case 1:
+                    enmType = typeof(byte);
+                    break;
+
+                case 2:
+                    enmType = typeof(ushort);
+                    break;
+
+                case 8:
+                    enmType = typeof(ulong);
+                    break;
+
+                default:
+                    enmType = typeof(uint);
+                    break;
+            }
+
+            foreach (var enmItem in enm.Items)
+            {
+                parsedMacros.Add(new MacroInfo(enmItem.Name, enmItem.Value, enmType));
+            }
+        }
 
         sb.AppendLine(
             $$"""
             {{_configApp.AccessModifier}} class Constants
             {
             """);
-        foreach (var macro in parsedMacros)
+        foreach (var macro in parsedMacros
+            .GroupBy(x => x.Name)
+            .Select(x => x.Last())
+            .OrderBy(x => x.Name))
         {
             string value = "";
             string typeName = "";
@@ -795,6 +818,16 @@ public class CSGenerator
 
                 case TypeCode.Int32:
                     typeName = "int";
+                    value = $"{macro.Value}";
+                    break;
+
+                case TypeCode.UInt16:
+                    typeName = "ushort";
+                    value = $"{macro.Value}";
+                    break;
+
+                case TypeCode.Byte:
+                    typeName = "byte";
                     value = $"{macro.Value}";
                     break;
 
@@ -1457,6 +1490,60 @@ public class CSGenerator
 
         if (isError)
             throw new ParseException(compilation.Diagnostics);
+    }
+
+    /// <summary>
+    /// enum名を修正する。
+    /// </summary>
+    /// <param name="enums">enumリスト</param>
+    /// <returns>共通名が短すぎて変換できなかったenum値</returns>
+    private static List<CppEnum> FixEnumNames(List<CppEnum> enums)
+    {
+        var unnamedEnums = enums.Where(x => string.IsNullOrEmpty(x.Name));
+        var midlEnums = enums.Where(x => x.Name.Contains("_MIDL"));
+
+        // 無名enum、MIDL生成enumは要素から名前をつける
+        var unresolvedEnums = new List<CppEnum>();
+        foreach (var enm in unnamedEnums.Union(midlEnums))
+        {
+            var names = enm.Items.Select(x => x.Name).ToArray();
+            if (names.Length == 0)
+                continue;
+
+            // 全要素で共通している名称を取り出す
+            string prefix = names[0];
+            foreach (var name in names.Skip(1))
+            {
+                int i = 0;
+                while (i < prefix.Length &&
+                       i < name.Length &&
+                       prefix[i] == name[i])
+                {
+                    i++;
+                }
+
+                prefix = prefix[..i];
+
+                if (prefix.Length == 0)
+                    break;
+            }
+            prefix = prefix.TrimEnd('_');
+
+            // 共通部分が短すぎる場合は名前割り当て不可リストへ
+            if (prefix.Length <= 3)
+            {
+                unresolvedEnums.Add(enm);
+                continue;
+            }
+
+            enm.Name = prefix;
+        }
+
+        //名前を割り当て出来なかったものは定数に回すので、元のリストから除去
+        foreach (var enm in unresolvedEnums)
+            enums.Remove(enm);
+
+        return unresolvedEnums;
     }
 }
 

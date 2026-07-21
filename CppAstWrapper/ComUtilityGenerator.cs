@@ -29,6 +29,20 @@ internal class ComUtilityGenerator
                 uint Release();
             }
 
+            public static unsafe class ComObjectExtensions
+            {
+                public static void SetVTable<T>(
+                    this ref T obj,
+                    void** vtable)
+                    where T : unmanaged, IComObj<T>
+                {
+                    fixed (T* p = &obj)
+                    {
+                        *(void***)p = vtable;
+                    }
+                }
+            }
+
             public struct ComPtr<T> : IEquatable<ComPtr<T>>, IDisposable where T : unmanaged, IComObj<T>
             {
                 public static ComPtr<T> Null { get; }
@@ -74,6 +88,8 @@ internal class ComUtilityGenerator
                 {
                     return obj is ComPtr<T> && Equals((ComPtr<T>)obj);
                 }
+
+                public unsafe static implicit operator T*(ComPtr<T> ptr) => ptr.Value;
 
                 public override int GetHashCode()
                     => _value.GetHashCode();
@@ -145,7 +161,8 @@ internal class ComUtilityGenerator
                 public static HRESULT S_FALSE { get; } = 0x00000001;
 
                 public HRESULT(int value) => _value = value;
-
+                public HRESULT(uint value) => _value = unchecked((int)value);
+            
                 public bool Succeeded => this.Value >= 0;
                 public bool Failed => this.Value < 0;
                 public bool IsOK => this.Value == 0;
@@ -193,9 +210,21 @@ internal class ComUtilityGenerator
                 }
             }
                             
-            public static class GuidExtensions
+            public unsafe static class GuidExtensions
             {
-                public unsafe static Guid* Ptr(this ref Guid guid) => (Guid*)Unsafe.AsPointer(ref guid);
+                public static Guid* Ptr(this ref Guid guid) => (Guid*)Unsafe.AsPointer(ref guid);
+
+                public static uint Data1(this Guid guid)
+                    => *(uint*)&guid;
+
+                public static ushort Data2(this Guid guid)
+                    => *(ushort*)((byte*)&guid + 4);
+
+                public static ushort Data3(this Guid guid)
+                    => *(ushort*)((byte*)&guid + 6);
+
+                public static Span<byte> Data4(this ref Guid guid)
+                    => new((byte*)&guid + 8, 8);
             }
 
             public static class CharSpanExtensions

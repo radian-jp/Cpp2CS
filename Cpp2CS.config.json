@@ -1,6 +1,6 @@
 {
   "AccessModifier": "public",
-  "Namespace": "RadianTools.Interop.Windows",
+  "Namespace": "RadianTools.UI.WPF.Windows.Interop",
   "GenerateComUtilityType": true,
   "Includes": [
     "<sdkddkver.h>",
@@ -9,13 +9,21 @@
     "<shellapi.h>",
     "<shlwapi.h>",
     "<commoncontrols.h>",
-    "<knownfolders.h>"
+    "<knownfolders.h>",
+    "<mfapi.h>",
+    "<mfidl.h>",
+    "<mfreadwrite.h>",
+    "<thumbcache.h>",
+    "<propsys.h>"
   ],
   "ComInterfaces": [
     "IImageList",
     "IKnownFolderManager",
     "IShellItem",
-    "IShellItemImageFactory"
+    "IShellItemImageFactory",
+    "IMF2DBuffer",
+    "IThumbnailProvider",
+    "IInitializeWithStream"
   ],
   "OutputFile": "./CppTypes.cs",
   "Exclude": {
@@ -42,6 +50,7 @@
         "DllName": "shell32.dll",
         "FindExact": [
           "SHBindToObject",
+          "SHCreateItemFromParsingName",
           "SHGetPathFromIDListEx",
           "SHGetFileInfoW",
           "SHGetImageList",
@@ -56,6 +65,7 @@
       {
         "DllName": "shlwapi.dll",
         "FindExact": [
+          "SHCreateMemStream",
           "StrCmpLogicalW"
         ]
       },
@@ -63,7 +73,8 @@
         "DllName": "gdi32.dll",
         "FindExact": [
           "DeleteObject",
-          "GetDIBits"
+          "GetDIBits",
+          "CreateDIBSection"
         ]
       },
       {
@@ -72,6 +83,30 @@
           "GetIconInfo",
           "GetDC",
           "ReleaseDC"
+        ]
+      },
+      {
+        "DllName": "mfplat.dll",
+        "FindExact": [
+          "MFStartup",
+          "MFShutdown",
+          "MFCreateAttributes",
+          "MFCreateMediaType",
+          "MFCreateMFByteStreamOnStream",
+          "MFGetStrideForBitmapInfoHeader"
+        ]
+      },
+      {
+        "DllName": "mfreadwrite.dll",
+        "FindExact": [
+          "MFCreateSourceReaderFromURL",
+          "MFCreateSourceReaderFromByteStream"
+        ]
+      },
+      {
+        "DllName": "ole32.dll",
+        "FindExact": [
+          "PropVariantClear"
         ]
       }
     ]

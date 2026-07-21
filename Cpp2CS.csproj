@@ -27,7 +27,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="Cpp2CS - コピー.config.json">
+    <None Update="Cpp2CS_ShellApi.config.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Cpp2CS_MediaFoundation.config.json">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </None>
     <None Update="Cpp2CS .config.json.template">
