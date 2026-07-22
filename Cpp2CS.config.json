@@ -1,6 +1,6 @@
 {
   "AccessModifier": "public",
-  "Namespace": "RadianTools.UI.WPF.Windows.Interop",
+  "Namespace": "RadianTools.UI.WPF.Interop",
   "GenerateComUtilityType": true,
   "Includes": [
     "<sdkddkver.h>",
