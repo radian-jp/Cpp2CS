@@ -29,7 +29,7 @@ internal class ComUtilityGenerator
                 uint Release();
             }
 
-            public static unsafe class ComObjectExtensions
+            public static unsafe class IComObjExtensions
             {
                 public static void SetVTable<T>(
                     this ref T obj,
@@ -43,6 +43,12 @@ internal class ComUtilityGenerator
                 }
             }
 
+            public struct ComPtr
+            {
+                public unsafe static ComPtr<T> Create<T>(T* ptr) where T : unmanaged, IComObj<T>
+                    => new ComPtr<T>(ptr);
+            }
+            
             public struct ComPtr<T> : IEquatable<ComPtr<T>>, IDisposable where T : unmanaged, IComObj<T>
             {
                 public static ComPtr<T> Null { get; }
@@ -150,26 +156,28 @@ internal class ComUtilityGenerator
                     }
                 }
             }
-            
+
             [StructLayout(LayoutKind.Sequential)]
             public struct HRESULT : IEquatable<HRESULT>, IEquatable<int>
             {
                 private int _value;
                 int Value => _value;
-            
+
                 public static HRESULT S_OK { get; } = 0x00000000;
                 public static HRESULT S_FALSE { get; } = 0x00000001;
 
                 public HRESULT(int value) => _value = value;
                 public HRESULT(uint value) => _value = unchecked((int)value);
-            
+
                 public bool Succeeded => this.Value >= 0;
                 public bool Failed => this.Value < 0;
                 public bool IsOK => this.Value == 0;
                 public bool IsNotOK => this.Value != 0;
 
                 public static implicit operator int(HRESULT hr) => hr.Value;
-                public static implicit operator HRESULT(int i) => new HRESULT(i);
+                public static implicit operator uint(HRESULT hr) => unchecked((uint)hr.Value);
+                public static implicit operator HRESULT(int value) => new HRESULT(value);
+                public static implicit operator HRESULT(uint value) => new HRESULT(value);
 
                 public static bool operator ==(HRESULT left, HRESULT right)
                     => left._value == right._value;
@@ -209,7 +217,7 @@ internal class ComUtilityGenerator
                     return this;
                 }
             }
-                            
+
             public unsafe static class GuidExtensions
             {
                 public static Guid* Ptr(this ref Guid guid) => (Guid*)Unsafe.AsPointer(ref guid);
@@ -224,7 +232,7 @@ internal class ComUtilityGenerator
                     => *(ushort*)((byte*)&guid + 6);
 
                 public static Span<byte> Data4(this ref Guid guid)
-                    => new((byte*)&guid + 8, 8);
+                    => new((byte*)Unsafe.AsPointer(ref guid) + 8, 8);
             }
 
             public static class CharSpanExtensions
