@@ -13,18 +13,17 @@ public class CSGenerator
     record ValueTypeInfo(string Name, string TypeName);
     record MacroInfo(string Name, object Value, Type Type);
 
-    public string[] Messages
-        => _compilation.Diagnostics.Messages.Select(x => x.ToString()).ToArray();
+    public string[] Messages;
 
     private static Cpp2CSConfig _configApp = Cpp2CSConfig.Load();
 
-    private CppCompilation _compilation;
     private List<CppFunction> _functions;
     private List<CppClass> _classes;
     private List<CppField> _fields;
     private List<CppEnum> _enums;
     private List<CppMacro> _macros;
 
+    private Dictionary<string, CppElement> _dicAllElements = new ();
     private Dictionary<string, CppTypedef> _typeDefs;
     private Dictionary<string, (string Name, CppEnum Element)> _mapEnumNames;
     private List<CppEnum> _constantsEnums;
@@ -91,61 +90,168 @@ public class CSGenerator
         ["UIntPtr"] = typeof(UIntPtr),
     };
 
+    private static IEnumerable<ICppGlobalDeclarationContainer> GetAllContainers(CppCompilation compilation)
+    {
+        yield return compilation;
+        yield return compilation.System;
+        foreach (var ns in GetAllNameSpaces(compilation.Namespaces))
+            yield return ns;
+    }
+
+    private static IEnumerable<CppNamespace> GetAllNameSpaces(IEnumerable<CppNamespace> namespaces)
+    {
+        foreach (var ns in namespaces)
+        {
+            yield return ns;
+            foreach (var nsChild in GetAllNameSpaces(ns.Namespaces))
+                yield return nsChild;
+        }
+    }
+
+    private List<CppFunction> GetFunctions(IEnumerable<ICppAttributeContainer> containers)
+    {
+        var result = new List<CppFunction>();
+        foreach(var container in containers)
+        {
+            if( container is CppNamespace ns)
+                result.AddRange(ns.Functions);
+            if (container is CppGlobalDeclarationContainer cont)
+                result.AddRange(cont.Functions);
+        }
+
+        foreach (var item in result)
+            _dicAllElements.TryAdd(item.Name, item);
+
+        return result;
+    }
+
+    private List<CppField> GetFields(IEnumerable<ICppAttributeContainer> containers)
+    {
+        var result = new List<CppField>();
+        foreach (var container in containers)
+        {
+            if (container is CppNamespace ns)
+                result.AddRange(ns.Fields);
+            if (container is CppGlobalDeclarationContainer cont)
+                result.AddRange(cont.Fields);
+        }
+
+        foreach (var item in result)
+            _dicAllElements.TryAdd(item.Name, item);
+
+        return result;
+    }
+
+    private static List<CppMacro> GetMacros(IEnumerable<ICppAttributeContainer> containers)
+    {
+        var result = new List<CppMacro>();
+        foreach (var container in containers)
+        {
+            if (container is CppGlobalDeclarationContainer cont)
+                result.AddRange(cont.Macros);
+        }
+        return result;
+    }
+
+    private List<CppEnum> GetEnums(IEnumerable<ICppAttributeContainer> containers)
+    {
+        var result = new List<CppEnum>();
+        foreach (var container in containers)
+        {
+            if (container is CppNamespace ns)
+                result.AddRange(ns.Enums);
+            if (container is CppGlobalDeclarationContainer cont)
+                result.AddRange(cont.Enums);
+        }
+
+        foreach (var item in result)
+            _dicAllElements.TryAdd(item.Name, item);
+
+        return result;
+    }
+
+    private List<CppClass> GetClasses(IEnumerable<ICppAttributeContainer> containers)
+    {
+        var result = new List<CppClass>();
+        foreach (var container in containers)
+        {
+            if (container is CppNamespace ns)
+                result.AddRange(ns.Classes);
+            if (container is CppGlobalDeclarationContainer cont)
+                result.AddRange(cont.Classes);
+        }
+
+        foreach (var item in result)
+            _dicAllElements.TryAdd(item.Name, item);
+
+        return result;
+    }
+
+    private List<CppTypedef> GetTypedefs(IEnumerable<ICppAttributeContainer> containers)
+    {
+        var result = new List<CppTypedef>();
+        foreach (var container in containers)
+        {
+            if (container is CppNamespace ns)
+                result.AddRange(ns.Typedefs);
+            if (container is CppGlobalDeclarationContainer cont)
+                result.AddRange(cont.Typedefs);
+        }
+
+        foreach (var item in result)
+            _dicAllElements.TryAdd(item.Name, item);
+
+        return result;
+    }
+
     internal CSGenerator(string cppText, CppParserOptions opts)
     {
         var compilation = CppParser.Parse(cppText, opts);
+
         ThrowIfParseError(compilation);
 
-        foreach(var rep in _configApp.Replace.ExactList )
+        Messages = compilation.Diagnostics.Messages.Select(x => x.ToString()).ToArray();
+
+        foreach (var rep in _configApp.Replace.ExactList )
         {
             if (!_dicConvertTypes.ContainsKey(rep.Before))
                 _dicConvertTypes[rep.Before] = rep.After;
         }
 
-        _compilation = compilation;
-        var sys = compilation.System;
-
-        _functions = 
-            _excludeFilter.Execute(
-                sys.Functions
-                .Union(compilation.Functions)
-            )
+        var containers = GetAllContainers(compilation);
+        
+        var functions = GetFunctions(containers);
+        _functions = _excludeFilter.Execute(functions)
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
-            .OrderBy(x=>x.Name)
+            .OrderBy(x => x.Name)
             .ToList();
 
+        var classes = GetClasses(containers);
         _classes =
-            _excludeFilter.Execute(
-                sys.Classes
-                .Union(compilation.Classes)
-            )
+            _excludeFilter.Execute(classes)
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
             .OrderBy(x => x.Name)
             .ToList();
 
+        var fields = GetFields(containers);
         _fields =
-            _excludeFilter.Execute(
-                sys.Fields
-                .Union(compilation.Fields)
-            )
+            _excludeFilter.Execute(fields)
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
             .OrderBy(x => x.Name)
             .ToList();
 
+        var macros = GetMacros(containers);
         _macros =
-            _excludeFilter.Execute(
-                sys.Macros
-                .Union(compilation.Macros)
-            )
+            _excludeFilter.Execute(macros)
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
             .OrderBy(x => x.Name)
             .ToList();
 
-        var enums = sys.Enums.Union(compilation.Enums).ToList();
+        var enums = GetEnums(containers);
 
         // enum名を修正する
         _constantsEnums = FixEnumNames(enums);
@@ -160,8 +266,7 @@ public class CSGenerator
             .ToList();
 
         var targetTypeKinds = new[] { CppTypeKind.StructOrClass, CppTypeKind.Enum };
-        _typeDefs = sys.Typedefs
-            .Union(compilation.Typedefs)
+        _typeDefs = GetTypedefs(containers)
             .Where(x => targetTypeKinds.Contains(x.ElementType.TypeKind))
             .GroupBy(x => x.ElementType.FullName)
             .ToDictionary(g => g.Key, g => g.Last());
@@ -182,7 +287,7 @@ public class CSGenerator
                 // 修正名を作成(enumのNameも修正する)
                 // "tag" と "_" で始まる場合除去する
                 var fixName = name.StartsWith("tag") ? name[3..] : name;
-                fixName = new string(fixName.TrimStart("_"));
+                fixName = new string(fixName.TrimStart('_'));
                 e.Name = fixName;
 
                 // 修正前名と修正後名のマッピング追加
@@ -252,15 +357,13 @@ public class CSGenerator
         var dicElements = new Dictionary<string, CppElement>();
         foreach (var fnc in importFuncs)
         {
-            DeepSearchType(dicElements, _compilation.System, fnc.Name);
-            DeepSearchType(dicElements, _compilation, fnc.Name);
+            DeepSearchType(dicElements, fnc.Name);
         }
 
         // COMインターフェースの型抽出
         foreach (var comif in _configApp.ComInterfaces)
         {
-            DeepSearchType(dicElements, _compilation.System, comif);
-            DeepSearchType(dicElements, _compilation, comif);
+            DeepSearchType(dicElements, comif);
         }
 
         // DeepSearchTypeで抽出された型から構造体を抽出
@@ -381,7 +484,7 @@ public class CSGenerator
     /// <param name="elements">見つかった型名とCppElementのペアを格納するDictionary。（プリミティブ型は格納されない）</param>
     /// <param name="container">検索対象のCppGlobalDeclarationContainer</param>
     /// <param name="searchName">検索する型名</param>
-    private void DeepSearchType(Dictionary<string, CppElement> elements, CppGlobalDeclarationContainer container, string searchName, int depth = 0)
+    private void DeepSearchType(Dictionary<string, CppElement> elements, string searchName, int depth = 0)
     {
         // 100階層を超えたら検索打ち切り
         if (depth > 100)
@@ -390,10 +493,11 @@ public class CSGenerator
         // 変換名がある場合は、そちらでも探す
         if (_dicConvertTypes.TryGetValue(searchName, out var convName))
         {
-            DeepSearchType(elements, container, convName, ++depth);
+            DeepSearchType(elements, convName, ++depth);
         }
 
-        var elm = container.FindByFullName(searchName);
+        if (!_dicAllElements.TryGetValue(searchName, out var elm))
+            return;
 
         // クラス（構造体）
         if (elm is CppClass cls)
@@ -408,7 +512,7 @@ public class CSGenerator
             {
                 var typeName = btype.Type.FullName;
                 if (!elements.ContainsKey(typeName))
-                    DeepSearchType(elements, container, typeName, ++depth);
+                    DeepSearchType(elements, typeName, ++depth);
             }
 
             // メンバ関数
@@ -420,25 +524,25 @@ public class CSGenerator
                     {
                         //typedefの場合は、その名前で探す
                         if (!elements.ContainsKey(ftdef.Name))
-                            DeepSearchType(elements, container, ftdef.Name, ++depth);
+                            DeepSearchType(elements, ftdef.Name, ++depth);
                     } 
                     else
                     {
                         var typeName = GetCppTypeName(para.Type);
                         if (!elements.ContainsKey(typeName))
-                            DeepSearchType(elements, container, typeName, ++depth);
+                            DeepSearchType(elements, typeName, ++depth);
                     }
                 }
 
                 var retTypeName = GetCppTypeName(func.ReturnType);
                 if (!elements.ContainsKey(retTypeName))
-                    DeepSearchType(elements, container, retTypeName, ++depth);
+                    DeepSearchType(elements,retTypeName, ++depth);
             }
 
             // フィールド
             foreach (var fld in cls.Fields)
             {
-                DeepSearchTypeClassField(elements, container, fld);
+                DeepSearchTypeClassField(elements, fld);
             }
         }
 
@@ -456,19 +560,19 @@ public class CSGenerator
                 {
                     //typedefの場合は、その名前で探す
                     if (!elements.ContainsKey(ftdef.Name))
-                        DeepSearchType(elements, container, ftdef.Name, ++depth);
+                        DeepSearchType(elements, ftdef.Name, ++depth);
                 }
                 else
                 {
                     var typeName = GetCppTypeName(para.Type);
                     if (!elements.ContainsKey(typeName))
-                        DeepSearchType(elements, container, typeName, ++depth);
+                        DeepSearchType(elements, typeName, ++depth);
                 }
             }
 
             var retTypeName = GetCppTypeName(fnc.ReturnType);
             if (!elements.ContainsKey(retTypeName))
-                DeepSearchType(elements, container, retTypeName, ++depth);
+                DeepSearchType(elements, retTypeName, ++depth);
         }
 
         // 列挙体        
@@ -493,9 +597,9 @@ public class CSGenerator
 
             // ポインタ型、更なるTypedefがあるなら検索
             if (tdef.ElementType is CppTypedef nextTdef)
-                DeepSearchType(elements, container, nextTdef.Name, ++depth);
+                DeepSearchType(elements, nextTdef.Name, ++depth);
             else if(tdef.ElementType is CppPointerType ptrType )
-                DeepSearchType(elements, container, ptrType.ElementType.FullName, ++depth);
+                DeepSearchType(elements, ptrType.ElementType.FullName, ++depth);
         }
     }
 
@@ -505,18 +609,18 @@ public class CSGenerator
     /// <param name="elements">見つかった型名とCppElementのペアを格納するDictionary。（プリミティブ型は格納されない）</param>
     /// <param name="container">検索対象のCppGlobalDeclarationContainer</param>
     /// <param name="searchName">検索する型名</param>
-    private void DeepSearchTypeClassField(Dictionary<string, CppElement> elements, CppGlobalDeclarationContainer container, CppField fld)
+    private void DeepSearchTypeClassField(Dictionary<string, CppElement> elements, CppField fld)
     {
         var typeName = GetCppTypeName(fld.Type);
         if (!string.IsNullOrEmpty(typeName) && !elements.ContainsKey(typeName))
-            DeepSearchType(elements, container, typeName);
+            DeepSearchType(elements, typeName);
 
         // 更に内部に構造体がある場合は再帰でフィールド検索
         if (fld.Type is CppClass innerCls)
         {
             foreach (var innerFld in innerCls.Fields)
             {
-                DeepSearchTypeClassField(elements, container, innerFld);
+                DeepSearchTypeClassField(elements, innerFld);
             }
         }
     }
@@ -1143,8 +1247,14 @@ public class CSGenerator
         StringBuilder sbBody = new();
         HashSet<(string name, int size)> nestedInlineArrays = new(); // この構造体専用のInlineArray定義
         sbBody.AppendLine("{");
+        HashSet<string> hashField = new();
         foreach (var field in cppClass.Fields)
         {
+            // 既にあるフィールド名を追加しない
+            if (!string.IsNullOrEmpty(field.Name) && hashField.Contains(field.Name))
+                continue;
+
+            hashField.Add(field.Name);
             GenerateField(
                 sbBody,
                 field,
@@ -1233,7 +1343,8 @@ public class CSGenerator
             // fixed可能な型かチェックし、可能ならfixed配列を出力
             // fixed不可かつ長さ1なら、通常のフィールドとして出力
             // fixed不可かつ長さ2以上なら、内部に専用構造体を作成
-            bool canFixed = _blittableTypes.Contains(elementType);
+            //bool canFixed = _blittableTypes.Contains(elementType); // 現在は常にfixed不可とする
+            bool canFixed = false;
             if (canFixed)
             {
                 sb.AppendLine(
@@ -1361,6 +1472,18 @@ public class CSGenerator
     }
 
     /// <summary>
+    /// ポインタ・参照・const等を除いた純粋な型名を取得する
+    /// </summary>
+    /// <param name="cppType">元の型</param>
+    /// <returns>純粋型名</returns>
+    private static string GetPureTypeName(CppType cppType)
+    {
+        return cppType is CppClass cls 
+            ? GetPureTypeName(cls.Name)
+            : GetPureTypeName(cppType.FullName);
+    }
+
+    /// <summary>
     /// CppTypeからC++型名を取得する
     /// </summary>
     /// <param name="cppType">取得対象CppType</param>
@@ -1376,17 +1499,18 @@ public class CSGenerator
             return GetCppTypeName(refType.ElementType);
 
         // enum型名と一致する場合はenum型名を取得
-        var origTypeName = GetPureTypeName(cppType.FullName);
+        var origTypeName = GetPureTypeName(cppType);
         if (_mapEnumNames.TryGetValue(origTypeName, out var enumName))
             return enumName.Name;
 
         // typedef定義の型名がある場合は取得
-        string outTypeName = GetPureTypeName(cppType.GetCanonicalType().FullName);
+        var canoType = cppType.GetCanonicalType();
+        string outTypeName = GetPureTypeName(canoType);
         if (_typeDefs.TryGetValue(outTypeName, out var typedef))
             outTypeName = typedef.GetCanonicalType().FullName;
 
         // 最後の文字が : で終わる場合は無名構造体
-        if (outTypeName.Last() == ':')
+        if ( !string.IsNullOrEmpty(outTypeName) && outTypeName.Last() == ':')
             outTypeName = "";
 
         return outTypeName;
@@ -1436,7 +1560,7 @@ public class CSGenerator
         if (cppType is CppPointerType bPtr)
             return GetCSTypeName(bPtr);
 
-        var typeName = GetPureTypeName(cppType.FullName);
+        var typeName = GetPureTypeName(cppType);
 
         // typedefマッピング
         var tdefName = "";
