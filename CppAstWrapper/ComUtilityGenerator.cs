@@ -6,7 +6,7 @@ internal class ComUtilityGenerator
 {
     public static void Generate(StringBuilder sb)
     {
-        sb.Append(
+        sb.AppendLine(
             """
             // --- Com Utility ---                
             [StructLayout(LayoutKind.Sequential)]
@@ -243,6 +243,7 @@ internal class ComUtilityGenerator
                     return new string(span[..(length < 0 ? span.Length : length)]);
                 }
             }
+
             """);
     }
 }
