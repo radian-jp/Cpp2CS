@@ -117,6 +117,10 @@ internal class ComHelper
 
     public static void GetFunctions(CppClass cls, List<CppFunction> funcs)
     {
+        // IUnknownのメソッドは固定出力するので取得しない
+        if (cls.Name == "IUnknown")
+            return;
+
         // 基底クラスを再帰処理
         if (cls.BaseTypes.Count > 0 && cls.BaseTypes[0].Type is CppClass baseCls)
             GetFunctions(baseCls, funcs);

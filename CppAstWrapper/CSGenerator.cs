@@ -388,7 +388,36 @@ public class CSGenerator
         var comifBuilder = new StringBuilder();
         foreach (var cppClass in classes.Where(x => ComHelper.IsComInterface(x)).OrderBy(x => x.Name))
         {
+            // IUnknownは固定出力するので無視
+            if (cppClass.Name == "IUnknown")
+                continue;
+
             GenerateComInterface(comifBuilder, cppClass, fields);
+        }
+        if( comifBuilder.Length > 0 )
+        {
+            // IUnknownは固定出力
+            comifBuilder.AppendLine(
+                """
+                [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]                
+                public unsafe struct IUnknown : IComObj<IUnknown>
+                {
+                    private readonly void** _pVTable;
+
+                    private readonly void* ThisPtr
+                        => Unsafe.AsPointer(ref Unsafe.AsRef(in this));
+
+                    public static Guid IID => new Guid("00000000-0000-0000-C000-000000000046");
+
+                    public HRESULT QueryInterface(Guid* riid, void** ppvObject)                    
+                        => ((delegate* unmanaged[Stdcall]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
+                    public uint AddRef()                    
+                        => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[1])(ThisPtr);
+                    public uint Release()                    
+                        => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[2])(ThisPtr);
+                }
+                
+                """);
         }
 
         // DLLインポート作成
@@ -1055,13 +1084,23 @@ public class CSGenerator
                     => Unsafe.AsPointer(ref Unsafe.AsRef(in this));
 
                 public static Guid IID => {{iidValue}};
+                
+                public HRESULT QueryInterface(Guid* riid, void** ppvObject)
+                    => ((delegate* unmanaged[Stdcall]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
+
+                public uint AddRef()
+                    => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[1])(ThisPtr);
+
+                public uint Release()
+                    => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[2])(ThisPtr);
             """);
 
         var methods = new List<CppFunction>();
         ComHelper.GetFunctions(cls, methods);
 
         // --- ラッパーメソッドの出力 ---
-        foreach (var (method, i) in methods.Select((f, i) => (f, i)))
+        var i = 3; // QueryInterface, AddRef, Releaseで 0-2 なので3開始
+        foreach (var method in methods)
         {
             // 引数名をチェックし、空なら argN を割り当てる
             var parameters = method.Parameters.Select((p, i) => new {
@@ -1083,6 +1122,8 @@ public class CSGenerator
                     public {{returnType}} {{method.Name}}({{paramList}})                    
                         => ((delegate* unmanaged[Stdcall]<{{string.Join(", ", funcPtrArgs)}}>)_pVTable[{{i}}])({{callArgs}});
                 """);
+
+            i++;
         }
 
         sb.AppendLine("}");
