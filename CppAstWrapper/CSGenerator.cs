@@ -10,8 +10,8 @@ namespace CppAstWrapper;
 
 public class CSGenerator
 {
-    record ValueTypeInfo(string Name, string TypeName);
-    record MacroInfo(string Name, object Value, Type Type);
+    public record ValueTypeInfo(string Name, string TypeName);
+    public record MacroInfo(string Name, object Value, Type Type);
 
     public string[] Messages;
 
@@ -28,7 +28,10 @@ public class CSGenerator
     private Dictionary<string, (string Name, CppEnum Element)> _mapEnumNames;
     private List<CppEnum> _constantsEnums;
 
-    private readonly ExcludeFilter _excludeFilter = new();
+    private readonly MatchFilter _classesDeny = new(_configApp.ClassesDeny);
+    private readonly MatchFilter _classesAllow = new(_configApp.ClassesAllow);
+    private readonly MatchFilter _constantsDeny = new(_configApp.ConstantsDeny);
+    private readonly MatchFilter _constantsAllow = new(_configApp.ConstantsAllow);
 
     private static HashSet<string> _blittableTypes = new()
     {
@@ -221,7 +224,8 @@ public class CSGenerator
         var containers = GetAllContainers(compilation);
         
         var functions = GetFunctions(containers);
-        _functions = _excludeFilter.Execute(functions)
+        _functions =
+            functions
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
             .OrderBy(x => x.Name)
@@ -229,7 +233,7 @@ public class CSGenerator
 
         var classes = GetClasses(containers);
         _classes =
-            _excludeFilter.Execute(classes)
+            classes
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
             .OrderBy(x => x.Name)
@@ -237,7 +241,7 @@ public class CSGenerator
 
         var fields = GetFields(containers);
         _fields =
-            _excludeFilter.Execute(fields)
+            fields
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
             .OrderBy(x => x.Name)
@@ -245,7 +249,7 @@ public class CSGenerator
 
         var macros = GetMacros(containers);
         _macros =
-            _excludeFilter.Execute(macros)
+            macros
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
             .OrderBy(x => x.Name)
@@ -257,9 +261,7 @@ public class CSGenerator
         _constantsEnums = FixEnumNames(enums);
 
         _enums =
-            _excludeFilter.Execute(
-                enums
-            )
+            enums
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
             .OrderBy(x => x.Name)
@@ -334,7 +336,7 @@ public class CSGenerator
     public StringBuilder GenerateSource()
     {
         var dllRule = _configApp.DllImport;
-        var enums = _enums.Select(x => (x.Name, x)).ToList();
+        var enums = _enums;
         var classes = _classes;
         var fields = _fields;
         var macros = _macros;
@@ -369,13 +371,20 @@ public class CSGenerator
         // DeepSearchTypeで抽出された型から構造体を抽出
         classes = classes.Where(x => dicElements.Keys.Contains(x.Name)).ToList();
 
+        // 構造体名フィルター適用
+        classes = _classesAllow.ExecuteAllow(_classesDeny.ExecuteDeny(classes)).ToList();
+
+        // 定数フィルター適用
+        enums = _constantsAllow.ExecuteAllow(_constantsDeny.ExecuteDeny(enums)).ToList();
+        fields = _constantsAllow.ExecuteAllow(_constantsDeny.ExecuteDeny(fields)).ToList();
+
         // GUID群作成
         var guidBuilder = new StringBuilder();
         GenerateGuids(guidBuilder, fields);
 
         // const作成
         var constBuilder = new StringBuilder();
-        GenerateConstants(constBuilder, macros, _constantsEnums);
+        GenerateConstants(constBuilder, fields, macros, _constantsEnums, _constantsAllow, _constantsDeny);
 
         // enum 作成
         var enumBuilder = new StringBuilder();
@@ -486,24 +495,45 @@ public class CSGenerator
             sb.AppendLine();
         }
 
-        sb.AppendLine("// --- Constants ---");
-        sb.Append(constBuilder);
-        sb.AppendLine("// --- Enums ---");
-        sb.Append(enumBuilder);
-        sb.AppendLine("// --- Guids ---");
-        sb.Append(guidBuilder);
-        sb.AppendLine("// --- DllImport ---");
-        sb.Append(dllImportBuilder);
-        sb.AppendLine("// --- COM Interfaces ---");
-        sb.Append(comifBuilder);
+        if (constBuilder.Length > 0)
+        {
+            sb.AppendLine("// --- Constants ---");
+            sb.Append(constBuilder);
+        }
+        if ( enumBuilder.Length > 0)
+        {
+            sb.AppendLine("// --- Enums ---");
+            sb.Append(enumBuilder);
+        }
+        if ( guidBuilder.Length > 0 )
+        {
+            sb.AppendLine("// --- Guids ---");
+            sb.Append(guidBuilder);
+        }
+        if ( dllImportBuilder.Length > 0 )
+        {
+            sb.AppendLine("// --- DllImport ---");
+            sb.Append(dllImportBuilder);
+        }
+        if ( comifBuilder.Length > 0)
+        {
+            sb.AppendLine("// --- COM Interfaces ---");
+            sb.Append(comifBuilder);
+        }
         if ( _configApp.GenerateComUtilityType )
         {
             ComUtilityGenerator.Generate(sb);
         }
-        sb.AppendLine("// --- Structs ---");
-        sb.Append(structBuilder);
-        sb.AppendLine("// --- ValueTypes(Struct) ---");
-        sb.Append(valueTypeBuilder);
+        if( structBuilder.Length > 0 )
+        {
+            sb.AppendLine("// --- Structs ---");
+            sb.Append(structBuilder);
+        }
+        if (valueTypeBuilder.Length > 0)
+        {
+            sb.AppendLine("// --- ValueTypes(Struct) ---");
+            sb.Append(valueTypeBuilder);
+        }
         return sb;
     }
 
@@ -515,8 +545,8 @@ public class CSGenerator
     /// <param name="searchName">検索する型名</param>
     private void DeepSearchType(Dictionary<string, CppElement> elements, string searchName, int depth = 0)
     {
-        // 100階層を超えたら検索打ち切り
-        if (depth > 100)
+        // DeepSearchTypeDepth を超えた階層で検索打ち切り
+        if (depth > _configApp.DeepSearchTypeDepth)
             return;
 
         // 変換名がある場合は、そちらでも探す
@@ -887,8 +917,11 @@ public class CSGenerator
 
     private static void GenerateConstants(
         StringBuilder sb,
+        List<CppField> fields,
         List<CppMacro> macros,
-        List<CppEnum> constantsEnums
+        List<CppEnum> constantsEnums,
+        MatchFilter allowFilter,
+        MatchFilter denyFilter
     )
     {
         var parsedMacros = ParseValueMacro(macros).ToList();
@@ -905,13 +938,16 @@ public class CSGenerator
                     enmType = typeof(ushort);
                     break;
 
+                case 4:
+                    enmType = typeof(uint);
+                    break;
+
                 case 8:
                     enmType = typeof(ulong);
                     break;
 
                 default:
-                    enmType = typeof(uint);
-                    break;
+                    continue;
             }
 
             foreach (var enmItem in enm.Items)
@@ -920,6 +956,40 @@ public class CSGenerator
             }
         }
 
+        // 数値フィールドのみ抽出
+        foreach (var fld in fields)
+        {
+            Type fldType;
+            if (!decimal.TryParse(fld.InitValue?.ToString(), out var d))
+                continue;
+
+            switch (fld.Type.SizeOf)
+            {
+                case 1:
+                    fldType = typeof(byte);
+                    parsedMacros.Add(new MacroInfo(fld.Name, d < 0 ? unchecked((byte)(long)d) : (byte)d, fldType));
+                    break;
+
+                case 2:
+                    fldType = typeof(ushort);
+                    parsedMacros.Add(new MacroInfo(fld.Name, d < 0 ? unchecked((ushort)(long)d) : (ushort)d, fldType));
+                    break;
+
+                case 4:
+                    fldType = typeof(uint);
+                    parsedMacros.Add(new MacroInfo(fld.Name, d < 0 ? unchecked((uint)(long)d) : (uint)d, fldType));
+                    break;
+
+                case 8:
+                    fldType = typeof(ulong);
+                    parsedMacros.Add(new MacroInfo(fld.Name, d < 0 ? unchecked((ulong)(long)d) : (ulong)d, fldType));
+                    break;
+            }
+        }
+
+        parsedMacros = allowFilter.ExecuteAllow(denyFilter.ExecuteDeny(parsedMacros)).ToList();
+
+        var hashFieldName = new HashSet<string>();
         sb.AppendLine(
             $$"""
             {{_configApp.AccessModifier}} class Constants
@@ -930,6 +1000,9 @@ public class CSGenerator
             .Select(x => x.Last())
             .OrderBy(x => x.Name))
         {
+            if (!hashFieldName.Add(macro.Name))
+                continue;
+
             string value = "";
             string typeName = "";
             switch(Type.GetTypeCode(macro.Type))
@@ -987,24 +1060,22 @@ public class CSGenerator
             sb.AppendLine($"    public const {typeName} {macro.Name} = {value};");
 
         }
-        sb.AppendLine(
-            "}");
-
+        sb.AppendLine("}");
+        sb.AppendLine("");
     }
 
     /// <summary>
     /// 列挙型の出力
     /// </summary>
-    void GenerateEnum(StringBuilder sb, (string Name, CppEnum Element) enm)
+    void GenerateEnum(StringBuilder sb, CppEnum enm)
     {
         // typedef 名前解決
-        var cppEnum = enm.Element;
         var dicTypeDefs = _typeDefs;
         var displayName = enm.Name;
         if (string.IsNullOrEmpty(displayName))
             return; // 無名の enum はスキップ
 
-        var csName = GetCSTypeName(cppEnum.IntegerType);
+        var csName = GetCSTypeName(enm.IntegerType);
 
         var csType = ParseCSType(csName)!;
         var csSize = Marshal.SizeOf(csType);
@@ -1027,7 +1098,7 @@ public class CSGenerator
 
         sb.AppendLine($"{_configApp.AccessModifier} enum {displayName} : {outType}");
         sb.AppendLine("{");
-        foreach (var item in cppEnum.Items)
+        foreach (var item in enm.Items)
         {
             sb.AppendLine($"    {item.Name} = {FormatSizeHex(item.Value, csSize)},");
         }
@@ -1058,12 +1129,16 @@ public class CSGenerator
     {
         var name = cls.Name;
 
+        // IUnknownは固定出力するので無視
+        if (name == "IUnknown")
+            return;
+
         // IID取得
         string? iid = ComHelper.GetIID(cls);
         if (string.IsNullOrEmpty(iid))
         {
             var iidName = $"IID_{name}";
-            var iidField = fields.Where(f => f.Name == iidName).FirstOrDefault();
+            var iidField = fields.FirstOrDefault(f => f.Name == iidName);
             iid = iidField != null ? ComHelper.FormatGuid(Convert.ToString(iidField.InitExpression)) : null;
         }
 
@@ -1099,13 +1174,24 @@ public class CSGenerator
         ComHelper.GetFunctions(cls, methods);
 
         // --- ラッパーメソッドの出力 ---
+        HashSet<string> hashMethod = new();
         var i = 3; // QueryInterface, AddRef, Releaseで 0-2 なので3開始
         foreach (var method in methods)
         {
+            if (hashMethod.Contains(method.Name))
+                continue;
+
+            hashMethod.Add(method.Name);
+
             // 引数名をチェックし、空なら argN を割り当てる
+            
             var parameters = method.Parameters.Select((p, i) => new {
                 Type = GetCSTypeName(p.Type),
-                Name = string.IsNullOrWhiteSpace(p.Name) ? $"arg{i}" : p.Name
+                Name = string.IsNullOrWhiteSpace(p.Name) 
+                    ? $"arg{i}"
+                    : (p.Name == "params")
+                        ? "@params"
+                        : p.Name
             }).ToList();
 
             var paramList = string.Join(", ", parameters.Select(p => $"{p.Type} {p.Name}"));
@@ -1222,14 +1308,7 @@ public class CSGenerator
 
         if (rule.UseLibraryImport)
         {
-            if (dll.CallConv == CallingConvention.Cdecl)
-            {
-                sb.AppendLine("    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]");
-            }
-            else if (dll.CallConv == CallingConvention.StdCall)
-            {
-                sb.AppendLine("    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvStdcall) })]");
-            }
+            sb.AppendLine($"    [UnmanagedCallConv(CallConvs = new[] {{ typeof(CallConv{_configApp.CallConv}) }})]");
 
             string marshalling =
                 rule.UnicodeOnly
@@ -1251,7 +1330,7 @@ public class CSGenerator
 
             sb.AppendLine(
                 $"""
-                    [DllImport("{dll.DllName}", CallingConvention = CallingConvention.{dll.CallConv}, CharSet = CharSet.{charset}, ExactSpelling = true)]
+                    [DllImport("{dll.DllName}", CallingConvention = CallingConvention.{_configApp.CallConv}, CharSet = CharSet.{charset}, ExactSpelling = true)]
                     public static {unsafeText}extern {returnType} {name}({string.Join(", ", parameters)});
                 """);
         }
@@ -1572,8 +1651,7 @@ public class CSGenerator
         {
             var retType = GetCSTypeName(funcType.ReturnType);
             var paramTypes = string.Join(", ", funcType.Parameters.Select(p => GetCSTypeName(p.Type)));
-            var callConv = funcType.CallingConvention == CppCallingConvention.X86StdCall ? "Stdcall" : "Cdecl";
-            return $"delegate* unmanaged[{callConv}]<{paramTypes}, {retType}>";
+            return $"delegate* unmanaged[{_configApp.CallConv}]<{paramTypes}, {retType}>";
         }
 
         // ポインタ・参照・配列
@@ -1591,8 +1669,15 @@ public class CSGenerator
             return GetCSTypeName(arrayType.ElementType.GetCanonicalType()) + "*";
 
         // enum名があればそれを返す
-        if (_mapEnumNames.TryGetValue(cppType.FullName, out var enmName))
-            return enmName.Name;
+        if (cppType is CppEnum enm)
+        {
+            return enm.Name;
+        } 
+        else
+        {
+            if (_mapEnumNames.TryGetValue(cppType.FullName, out var enmName))
+                return enmName.Name;
+        }
 
         // 元になる型で調べる
         cppType = cppType.GetCanonicalType();

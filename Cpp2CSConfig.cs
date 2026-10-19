@@ -1,7 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using static Cpp2CS.Cpp2CSConfig.ExcludeRule;
 
 namespace Cpp2CS;
 
@@ -34,11 +33,20 @@ public sealed class Cpp2CSConfig
         return config;
     }
 
-    public sealed class ExcludeRule
+    public sealed class MatchRule
     {
-        public List<string> ExactList { get; set; } = [];
-        public List<string> ContainsList { get; set; } = [];
-        public List<string> RegexList { get; set; } = [];
+        public enum MatchRuleType
+        {
+            None = 0,
+            Exact,
+            Constains,
+            StartsWith,
+            Regex
+        }
+
+        public MatchRuleType RuleType { get; set; } = MatchRuleType.None;
+
+        public List<string> SearchList { get; set; } = [];
     }
 
     public sealed class ReplaceRule
@@ -57,7 +65,6 @@ public sealed class Cpp2CSConfig
         public class DllInfo
         {
             public string DllName { get; set; } = "";
-            public CallingConvention CallConv { get; set; } = CallingConvention.StdCall;
             public List<string> FindPrefix { get; set; } = [];
             public List<string> FindExact { get; set; } = [];
         }
@@ -75,12 +82,19 @@ public sealed class Cpp2CSConfig
 
     public string AccessModifier { get; set; } = "public";
     public string Namespace { get; set; } = "";
+    public CallingConvention CallConv { get; set; } = CallingConvention.StdCall;
     public bool GenerateComUtilityType { get; set; } = true;
+    public int DeepSearchTypeDepth { get; set; } = 100;
+
     public List<string> Includes { get; set; } = new();
     public List<string> ComInterfaces { get; set; } = new();
     public string OutputFile { get; set; } = "";
 
-    public ExcludeRule Exclude { get; set; } = new();
+    public MatchRule ConstantsDeny { get; set; } = new();
+    public MatchRule ConstantsAllow { get; set; } = new();
+    public MatchRule ClassesDeny { get; set; } = new();
+    public MatchRule ClassesAllow { get; set; } = new();
+
     public ReplaceRule Replace { get; set; } = new();
     public DllImportRule DllImport { get; set; } = new();
     public MakeValueTypeRule MakeValueType { get; set; } = new();
