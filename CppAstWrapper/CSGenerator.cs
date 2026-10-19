@@ -1308,7 +1308,8 @@ public class CSGenerator
 
         if (rule.UseLibraryImport)
         {
-            sb.AppendLine($"    [UnmanagedCallConv(CallConvs = new[] {{ typeof(CallConv{_configApp.CallConv}) }})]");
+            var callConv = _configApp.CallConv == CallingConvention.StdCall ? "Stdcall" : "Cdecl";
+            sb.AppendLine($"    [UnmanagedCallConv(CallConvs = new[] {{ typeof(CallConv{callConv}) }})]");
 
             string marshalling =
                 rule.UnicodeOnly
@@ -1651,7 +1652,8 @@ public class CSGenerator
         {
             var retType = GetCSTypeName(funcType.ReturnType);
             var paramTypes = string.Join(", ", funcType.Parameters.Select(p => GetCSTypeName(p.Type)));
-            return $"delegate* unmanaged[{_configApp.CallConv}]<{paramTypes}, {retType}>";
+            var callConv = _configApp.CallConv == CallingConvention.StdCall ? "Stdcall" : "Cdecl";
+            return $"delegate* unmanaged[{callConv}]<{paramTypes}, {retType}>";
         }
 
         // ポインタ・参照・配列
