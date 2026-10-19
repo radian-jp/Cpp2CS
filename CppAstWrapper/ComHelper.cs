@@ -37,7 +37,7 @@ internal class ComHelper
         return "";
     }
 
-    private readonly static string[] _cppGuidTypes = { "GUID", "CLSID", "IID" };
+    private readonly static string[] _cppGuidTypes = { "_GUID", "GUID", "CLSID", "IID" };
 
     /// <summary>
     /// CppFieldからGUIDを抽出
