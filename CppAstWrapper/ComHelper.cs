@@ -12,7 +12,7 @@ internal class ComHelper
     /// </summary>
     public static string GetIID(CppClass cls)
     {
-        var uuid = cls.Attributes.Where(x => x.Name == "uuid").FirstOrDefault();
+        var uuid = cls.Attributes.FirstOrDefault(x => x.Name == "uuid");
         if (uuid == null)
             return "";
 
@@ -126,21 +126,14 @@ internal class ComHelper
             GetFunctions(baseCls, funcs);
 
         // 現在のクラスのメソッドを追加する
-        // すでに親クラスの処理で追加済みの名前はスキップ（オーバーライド対応）
-        var existingNames = new HashSet<string>(funcs.Select(f => f.Name));
-        foreach (var func in cls.Functions.Where(f => !f.IsFunctionTemplate))
+        foreach (var func in cls.Functions.Where(f => !f.IsFunctionTemplate && f.IsPureVirtual))
         {
-            if (!existingNames.Contains(func.Name))
-                funcs.Add(func);
+            funcs.Add(func);
         }
     }
 
     public static bool IsComInterface(CppClass cls)
     {
-        // クラスが前方宣言のみ（定義がない）場合は判定不能なので除外
-        if (cls.ClassKind == CppClassKind.Class && cls.Functions.Count == 0 && cls.BaseTypes.Count == 0)
-            return false;
-
         // IUnknownを継承しているかチェック
         return InheritsFromIUnknown(cls);
     }
