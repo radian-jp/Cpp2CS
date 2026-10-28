@@ -23,7 +23,7 @@ public class CSGenerator
     private List<CppEnum> _enums;
     private List<CppMacro> _macros;
 
-    private Dictionary<string, CppElement> _dicAllElements = new ();
+    private Dictionary<string, CppElement> _dicAllElements = new();
     private Dictionary<string, CppTypedef> _typeDefs;
     private Dictionary<string, (string Name, CppEnum Element)> _mapEnumNames;
     private List<CppEnum> _constantsEnums;
@@ -49,6 +49,12 @@ public class CSGenerator
         "bool",
     };
 
+    private static HashSet<string> _reservedWords = new()
+    {
+        "params",
+        "string",
+    };
+
     private static Dictionary<string, string> _dicConvertTypes = new Dictionary<string, string>
     {
         { "char", "sbyte" },
@@ -62,6 +68,7 @@ public class CSGenerator
         { "unsigned long long", "ulong" },
         { "BOOL", "BOOL" },
         { "GUID", "Guid" },
+        { "_GUID", "Guid" },
         { "HINSTANCE", "IntPtr" },
         { "HRESULT", "HRESULT" },
         { "LARGE_INTEGER", "long" },
@@ -114,9 +121,9 @@ public class CSGenerator
     private List<CppFunction> GetFunctions(IEnumerable<ICppAttributeContainer> containers)
     {
         var result = new List<CppFunction>();
-        foreach(var container in containers)
+        foreach (var container in containers)
         {
-            if( container is CppNamespace ns)
+            if (container is CppNamespace ns)
                 result.AddRange(ns.Functions);
             if (container is CppGlobalDeclarationContainer cont)
                 result.AddRange(cont.Functions);
@@ -215,17 +222,18 @@ public class CSGenerator
 
         Messages = compilation.Diagnostics.Messages.Select(x => x.ToString()).ToArray();
 
-        foreach (var rep in _configApp.Replace.ExactList )
+        foreach (var rep in _configApp.Replace.ExactList)
         {
             if (!_dicConvertTypes.ContainsKey(rep.Before))
                 _dicConvertTypes[rep.Before] = rep.After;
         }
 
         var containers = GetAllContainers(compilation);
-        
+
         var functions = GetFunctions(containers);
         _functions =
             functions
+            .Where(x => (x.Flags & (CppFunctionFlags.Inline | CppFunctionFlags.FunctionTemplate)) == 0) // テンプレートとインライン関数を除外
             .GroupBy(x => x.Name)
             .Select(x => x.Last())
             .OrderBy(x => x.Name)
@@ -377,6 +385,7 @@ public class CSGenerator
         // 定数フィルター適用
         enums = _constantsAllow.ExecuteAllow(_constantsDeny.ExecuteDeny(enums)).ToList();
         fields = _constantsAllow.ExecuteAllow(_constantsDeny.ExecuteDeny(fields)).ToList();
+        macros = _constantsAllow.ExecuteAllow(_constantsDeny.ExecuteDeny(macros)).ToList();
 
         // GUID群作成
         var guidBuilder = new StringBuilder();
@@ -397,15 +406,11 @@ public class CSGenerator
         var comifBuilder = new StringBuilder();
         foreach (var cppClass in classes.Where(x => ComHelper.IsComInterface(x)).OrderBy(x => x.Name))
         {
-            // IUnknownは固定出力するので無視
-            if (cppClass.Name == "IUnknown")
-                continue;
-
             GenerateComInterface(comifBuilder, cppClass, fields);
         }
-        if( comifBuilder.Length > 0 )
+        if (comifBuilder.Length > 0)
         {
-            // IUnknownは固定出力
+            // COMインターフェースを出力した場合、IUnknownを固定出力
             comifBuilder.AppendLine(
                 """
                 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]                
@@ -419,11 +424,13 @@ public class CSGenerator
                     public static Guid IID => new Guid("00000000-0000-0000-C000-000000000046");
 
                     public HRESULT QueryInterface(Guid* riid, void** ppvObject)                    
-                        => ((delegate* unmanaged[Stdcall]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
-                    public uint AddRef()                    
-                        => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[1])(ThisPtr);
-                    public uint Release()                    
-                        => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[2])(ThisPtr);
+                    	=> ((delegate* unmanaged[Stdcall, MemberFunction]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
+
+                    public uint AddRef()
+                    	=> ((delegate* unmanaged[Stdcall, MemberFunction]<void*, uint>)_pVTable[1])(ThisPtr);
+
+                    public uint Release()
+                    	=> ((delegate* unmanaged[Stdcall, MemberFunction]<void*, uint>)_pVTable[2])(ThisPtr);
                 }
                 
                 """);
@@ -489,7 +496,7 @@ public class CSGenerator
             using System.Runtime.CompilerServices;
             """);
         sb.AppendLine();
-        if ( !string.IsNullOrEmpty(_configApp.Namespace) )
+        if (!string.IsNullOrEmpty(_configApp.Namespace))
         {
             sb.AppendLine($"namespace {_configApp.Namespace};");
             sb.AppendLine();
@@ -500,31 +507,31 @@ public class CSGenerator
             sb.AppendLine("// --- Constants ---");
             sb.Append(constBuilder);
         }
-        if ( enumBuilder.Length > 0)
+        if (enumBuilder.Length > 0)
         {
             sb.AppendLine("// --- Enums ---");
             sb.Append(enumBuilder);
         }
-        if ( guidBuilder.Length > 0 )
+        if (guidBuilder.Length > 0)
         {
             sb.AppendLine("// --- Guids ---");
             sb.Append(guidBuilder);
         }
-        if ( dllImportBuilder.Length > 0 )
+        if (dllImportBuilder.Length > 0)
         {
             sb.AppendLine("// --- DllImport ---");
             sb.Append(dllImportBuilder);
         }
-        if ( comifBuilder.Length > 0)
+        if (comifBuilder.Length > 0)
         {
             sb.AppendLine("// --- COM Interfaces ---");
             sb.Append(comifBuilder);
+            if (_configApp.GenerateComUtilityType)
+            {
+                ComUtilityGenerator.Generate(sb);
+            }
         }
-        if ( _configApp.GenerateComUtilityType )
-        {
-            ComUtilityGenerator.Generate(sb);
-        }
-        if( structBuilder.Length > 0 )
+        if (structBuilder.Length > 0)
         {
             sb.AppendLine("// --- Structs ---");
             sb.Append(structBuilder);
@@ -584,7 +591,7 @@ public class CSGenerator
                         //typedefの場合は、その名前で探す
                         if (!elements.ContainsKey(ftdef.Name))
                             DeepSearchType(elements, ftdef.Name, ++depth);
-                    } 
+                    }
                     else
                     {
                         var typeName = GetCppTypeName(para.Type);
@@ -595,7 +602,7 @@ public class CSGenerator
 
                 var retTypeName = GetCppTypeName(func.ReturnType);
                 if (!elements.ContainsKey(retTypeName))
-                    DeepSearchType(elements,retTypeName, ++depth);
+                    DeepSearchType(elements, retTypeName, ++depth);
             }
 
             // フィールド
@@ -615,7 +622,7 @@ public class CSGenerator
 
             foreach (var para in fnc.Parameters)
             {
-                if( para.Type is CppTypedef ftdef )
+                if (para.Type is CppTypedef ftdef)
                 {
                     //typedefの場合は、その名前で探す
                     if (!elements.ContainsKey(ftdef.Name))
@@ -657,7 +664,7 @@ public class CSGenerator
             // ポインタ型、更なるTypedefがあるなら検索
             if (tdef.ElementType is CppTypedef nextTdef)
                 DeepSearchType(elements, nextTdef.Name, ++depth);
-            else if(tdef.ElementType is CppPointerType ptrType )
+            else if (tdef.ElementType is CppPointerType ptrType)
                 DeepSearchType(elements, ptrType.ElementType.FullName, ++depth);
         }
     }
@@ -771,7 +778,7 @@ public class CSGenerator
 
             bool isHex = value.StartsWith("0X");
             bool isFloat = value.Contains(".");
-            if( isHex )
+            if (isHex)
             {
                 value = value[2..];
             }
@@ -798,7 +805,7 @@ public class CSGenerator
             }
             if (value.EndsWith("LL"))
             {
-                if( isHex )
+                if (isHex)
                 {
                     if (ulong.TryParse(value[..^2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parseVal))
                     {
@@ -838,10 +845,10 @@ public class CSGenerator
 
             if (value.EndsWith("L"))
             {
-                if( isFloat )
+                if (isFloat)
                 {
                     if (double.TryParse(value[..^1], out var parseVal))
-                    {                     
+                    {
                         yield return new(macro.Name, parseVal, typeof(double));
                         continue;
                     }
@@ -876,7 +883,7 @@ public class CSGenerator
 
             // 残りは値から推定
             value = value.TrimEnd('U', 'L');
-            if ( isFloat )
+            if (isFloat)
             {
                 if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parseVal))
                 {
@@ -884,15 +891,15 @@ public class CSGenerator
                     continue;
                 }
             }
-            else if ( isHex )
+            else if (isHex)
             {
-                if ( uint.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parseValU2))
+                if (uint.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parseValU2))
                 {
                     yield return new(macro.Name, parseValU2, typeof(uint));
                     continue;
                 }
 
-                if ( ulong.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parseValUL2))
+                if (ulong.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parseValUL2))
                 {
                     yield return new(macro.Name, parseValUL2, typeof(ulong));
                     continue;
@@ -925,10 +932,10 @@ public class CSGenerator
     )
     {
         var parsedMacros = ParseValueMacro(macros).ToList();
-        foreach(var enm in constantsEnums)
+        foreach (var enm in constantsEnums)
         {
             Type enmType;
-            switch(enm.SizeOf)
+            switch (enm.SizeOf)
             {
                 case 1:
                     enmType = typeof(byte);
@@ -1005,7 +1012,7 @@ public class CSGenerator
 
             string value = "";
             string typeName = "";
-            switch(Type.GetTypeCode(macro.Type))
+            switch (Type.GetTypeCode(macro.Type))
             {
                 case TypeCode.UInt64:
                     typeName = "ulong";
@@ -1080,7 +1087,7 @@ public class CSGenerator
         var csType = ParseCSType(csName)!;
         var csSize = Marshal.SizeOf(csType);
         var outType = "";
-        switch(csSize)
+        switch (csSize)
         {
             case 1:
                 outType = "byte";
@@ -1150,7 +1157,7 @@ public class CSGenerator
 
         sb.AppendLine(
             $$"""
-            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]                
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
             {{_configApp.AccessModifier}} unsafe struct {{name}} : IComObj<{{name}}>
             {
                 private readonly void** _pVTable;
@@ -1161,37 +1168,27 @@ public class CSGenerator
                 public static Guid IID => {{iidValue}};
                 
                 public HRESULT QueryInterface(Guid* riid, void** ppvObject)
-                    => ((delegate* unmanaged[Stdcall]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
+                    => ((delegate* unmanaged[Stdcall, MemberFunction]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
 
                 public uint AddRef()
-                    => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[1])(ThisPtr);
+                    => ((delegate* unmanaged[Stdcall, MemberFunction]<void*, uint>)_pVTable[1])(ThisPtr);
 
                 public uint Release()
-                    => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[2])(ThisPtr);
+                    => ((delegate* unmanaged[Stdcall, MemberFunction]<void*, uint>)_pVTable[2])(ThisPtr);
             """);
 
         var methods = new List<CppFunction>();
         ComHelper.GetFunctions(cls, methods);
 
         // --- ラッパーメソッドの出力 ---
-        HashSet<string> hashMethod = new();
-        var i = 3; // QueryInterface, AddRef, Releaseで 0-2 なので3開始
+        int i = 3; // QueryInterface, AddRef, Releaseで0～2なので3から開始
         foreach (var method in methods)
         {
-            if (hashMethod.Contains(method.Name))
-                continue;
-
-            hashMethod.Add(method.Name);
-
             // 引数名をチェックし、空なら argN を割り当てる
-            
+
             var parameters = method.Parameters.Select((p, i) => new {
                 Type = GetCSTypeName(p.Type),
-                Name = string.IsNullOrWhiteSpace(p.Name) 
-                    ? $"arg{i}"
-                    : (p.Name == "params")
-                        ? "@params"
-                        : p.Name
+                Name = GetParameterName(p, $"arg{i}")
             }).ToList();
 
             var paramList = string.Join(", ", parameters.Select(p => $"{p.Type} {p.Name}"));
@@ -1206,7 +1203,7 @@ public class CSGenerator
             sb.AppendLine($$"""
 
                     public {{returnType}} {{method.Name}}({{paramList}})                    
-                        => ((delegate* unmanaged[Stdcall]<{{string.Join(", ", funcPtrArgs)}}>)_pVTable[{{i}}])({{callArgs}});
+                        => ((delegate* unmanaged[Stdcall, MemberFunction]<{{string.Join(", ", funcPtrArgs)}}>)_pVTable[{{i}}])({{callArgs}});
                 """);
 
             i++;
@@ -1457,27 +1454,32 @@ public class CSGenerator
 
         if (fieldType is CppArrayType arrayType)
         {
-            string elementType = GetCSTypeName(arrayType.ElementType);
+            var (baseType, totalSize) = GetFlattenedArrayInfo(arrayType);
+            string elementType = GetCSTypeName(baseType);
             if (elementType.Trim('*').Equals("char", StringComparison.Ordinal))
                 containsChar = true;
+
+            var fieldName = _reservedWords.Contains(field.Name)
+                ? "@" + field.Name
+                : field.Name;
 
             // fixed可能な型かチェックし、可能ならfixed配列を出力
             // fixed不可かつ長さ1なら、通常のフィールドとして出力
             // fixed不可かつ長さ2以上なら、内部に専用構造体を作成
-            //bool canFixed = _blittableTypes.Contains(elementType); // 現在は常にfixed不可とする
-            bool canFixed = false;
+            //bool canFixed = _blittableTypes.Contains(elementType);
+            bool canFixed = false; // 現在は常にfixed不可とする
             if (canFixed)
             {
                 sb.AppendLine(
                     $$"""
-                        {{offsetAttr}}private unsafe fixed {{elementType}} _{{field.Name}}[{{arrayType.Size}}];
-                        public Span<{{elementType}}> {{field.Name}}
+                        {{offsetAttr}}private unsafe fixed {{elementType}} _{{fieldName}}[{{totalSize}}];
+                        public Span<{{elementType}}> {{fieldName}}
                         {
                             get
                             {
                                 unsafe
                                 {
-                                    return new Span<{{elementType}}>(Unsafe.AsPointer(ref _{{field.Name}}[0]), {{arrayType.Size}});
+                                    return new Span<{{elementType}}>(Unsafe.AsPointer(ref _{{fieldName}}[0]), {{totalSize}});
                                 }
                             }
                         }
@@ -1486,16 +1488,16 @@ public class CSGenerator
             }
             else if (arrayType.Size == 1)
             {
-                sb.AppendLine($"    {offsetAttr}public {elementType} {field.Name};");
+                sb.AppendLine($"    {offsetAttr}public {elementType} {fieldName};");
             }
             else
             {
                 // --- 入れ子構造体としてInlineArrayを定義 ---
-                nestedInlineArrays.Add((elementType, (int)arrayType.Size));
-                string inlineTypeName = MakeArrayStructName(elementType, (int)arrayType.Size);
+                nestedInlineArrays.Add((elementType, totalSize));
+                string inlineTypeName = MakeArrayStructName(elementType, totalSize);
 
                 // フィールドの型として使用
-                sb.AppendLine($"    {offsetAttr}public {inlineTypeName} {field.Name};");
+                sb.AppendLine($"    {offsetAttr}public {inlineTypeName} {fieldName};");
             }
         }
         else
@@ -1505,7 +1507,11 @@ public class CSGenerator
                 containsChar = true;
 
             // 無名フィールド対策
-            string fieldName = string.IsNullOrEmpty(field.Name) ? $"Anonymous_{currentOffset}" : field.Name;
+            string fieldName = string.IsNullOrEmpty(field.Name) ? $"Anonymous_{currentOffset}"
+                : _reservedWords.Contains(field.Name)
+                    ? "@" + field.Name
+                    : field.Name;
+
             string strUnsafe = typeName.Contains("*") ? "unsafe " : "";
 
             sb.AppendLine($"    {offsetAttr}public {strUnsafe}{typeName} {fieldName};");
@@ -1599,7 +1605,7 @@ public class CSGenerator
     /// <returns>純粋型名</returns>
     private static string GetPureTypeName(CppType cppType)
     {
-        return cppType is CppClass cls 
+        return cppType is CppClass cls
             ? GetPureTypeName(cls.Name)
             : GetPureTypeName(cppType.FullName);
     }
@@ -1631,7 +1637,7 @@ public class CSGenerator
             outTypeName = typedef.GetCanonicalType().FullName;
 
         // 最後の文字が : で終わる場合は無名構造体
-        if ( !string.IsNullOrEmpty(outTypeName) && outTypeName.Last() == ':')
+        if (!string.IsNullOrEmpty(outTypeName) && outTypeName.Last() == ':')
             outTypeName = "";
 
         return outTypeName;
@@ -1674,7 +1680,7 @@ public class CSGenerator
         if (cppType is CppEnum enm)
         {
             return enm.Name;
-        } 
+        }
         else
         {
             if (_mapEnumNames.TryGetValue(cppType.FullName, out var enmName))
@@ -1716,7 +1722,7 @@ public class CSGenerator
 
     private static string FormatSizeHex(long value, int size)
     {
-        switch(size)
+        switch (size)
         {
             case 1:
                 return $"0x{(byte)value:X2}";
@@ -1796,6 +1802,43 @@ public class CSGenerator
             enums.Remove(enm);
 
         return unresolvedEnums;
+    }
+
+
+    /// <summary>
+    /// パラメータ名を取得する。名前なしパラメータの場合、emptyParamName を返す。
+    /// </summary>
+    /// <param name="p">パラメータ</param>
+    /// <param name="emptyParamName">名前なしの時に返す名前。</param>
+    /// <returns>パラメータ名</returns>
+    private string GetParameterName(CppParameter p, string emptyParamName)
+    {
+        if (string.IsNullOrWhiteSpace(p.Name))
+            return emptyParamName;
+
+        if (_reservedWords.Contains(p.Name))
+            return "@" + p.Name;
+
+        return p.Name;
+    }
+
+    /// <summary>
+    /// 多次元配列のベース型と一次元換算での長さを取得する。
+    /// </summary>
+    /// <param name="arrayType">CppArrayTypeオブジェクト</param>
+    /// <returns>タプル(配列のベース型, 全体の長さ)</returns>
+    private static (CppType ElementType, int Length) GetFlattenedArrayInfo(CppArrayType arrayType)
+    {
+        long length = 1;
+        CppType elementType = arrayType;
+
+        while (elementType is CppArrayType array)
+        {
+            length = checked(length * array.Size);
+            elementType = array.ElementType;
+        }
+
+        return (elementType, checked((int)length));
     }
 }
 
