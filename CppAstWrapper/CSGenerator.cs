@@ -418,19 +418,18 @@ public class CSGenerator
                 {
                     private readonly void** _pVTable;
 
-                    private readonly void* ThisPtr
-                        => Unsafe.AsPointer(ref Unsafe.AsRef(in this));
+                    private void* ThisPtr { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => Unsafe.AsPointer(ref this); }
 
                     public static Guid IID => new Guid("00000000-0000-0000-C000-000000000046");
 
                     public HRESULT QueryInterface(Guid* riid, void** ppvObject)                    
-                    	=> ((delegate* unmanaged[Stdcall, MemberFunction]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
+                    	=> ((delegate* unmanaged[Stdcall]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
 
                     public uint AddRef()
-                    	=> ((delegate* unmanaged[Stdcall, MemberFunction]<void*, uint>)_pVTable[1])(ThisPtr);
+                    	=> ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[1])(ThisPtr);
 
                     public uint Release()
-                    	=> ((delegate* unmanaged[Stdcall, MemberFunction]<void*, uint>)_pVTable[2])(ThisPtr);
+                    	=> ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[2])(ThisPtr);
                 }
                 
                 """);
@@ -1162,19 +1161,18 @@ public class CSGenerator
             {
                 private readonly void** _pVTable;
 
-                private readonly void* ThisPtr
-                    => Unsafe.AsPointer(ref Unsafe.AsRef(in this));
+                private void* ThisPtr { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => Unsafe.AsPointer(ref this); }
 
                 public static Guid IID => {{iidValue}};
                 
                 public HRESULT QueryInterface(Guid* riid, void** ppvObject)
-                    => ((delegate* unmanaged[Stdcall, MemberFunction]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
+                    => ((delegate* unmanaged[Stdcall]<void*, Guid*, void**, HRESULT>)_pVTable[0])(ThisPtr, riid, ppvObject);
 
                 public uint AddRef()
-                    => ((delegate* unmanaged[Stdcall, MemberFunction]<void*, uint>)_pVTable[1])(ThisPtr);
+                    => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[1])(ThisPtr);
 
                 public uint Release()
-                    => ((delegate* unmanaged[Stdcall, MemberFunction]<void*, uint>)_pVTable[2])(ThisPtr);
+                    => ((delegate* unmanaged[Stdcall]<void*, uint>)_pVTable[2])(ThisPtr);
             """);
 
         var methods = new List<CppFunction>();
@@ -1200,10 +1198,18 @@ public class CSGenerator
             funcPtrArgs.AddRange(method.Parameters.Select(p => GetCSTypeName(p.Type)));
             funcPtrArgs.Add(GetCSTypeName(method.ReturnType)); // 最後は戻り値の型
 
+            // C#で構造体を返すCOMメソッドを呼び出す場合、
+            // 呼出規約に MemberFunction を付与しないとクラッシュする。
+            // ※関係ないメソッドに MemberFunction を付与すると逆に動作しなくなる事があるので、
+            // 一律で付与すればいい訳ではない
+            var callConv = method.ReturnType.GetCanonicalType().TypeKind == CppTypeKind.StructOrClass
+                ? "Stdcall, MemberFunction"
+                : "Stdcall";
+
             sb.AppendLine($$"""
 
                     public {{returnType}} {{method.Name}}({{paramList}})                    
-                        => ((delegate* unmanaged[Stdcall, MemberFunction]<{{string.Join(", ", funcPtrArgs)}}>)_pVTable[{{i}}])({{callArgs}});
+                        => ((delegate* unmanaged[{{callConv}}]<{{string.Join(", ", funcPtrArgs)}}>)_pVTable[{{i}}])({{callArgs}});
                 """);
 
             i++;
