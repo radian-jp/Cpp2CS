@@ -10,12 +10,12 @@ public sealed class Cpp2CSConfig
 
     private static Cpp2CSConfig? _instance;
 
-    public static Cpp2CSConfig Load()
+    public static Cpp2CSConfig Load(string path = FileName)
     {
         if (_instance != null)
             return _instance;
 
-        var json = File.ReadAllText(FileName);
+        var json = File.ReadAllText(path);
         var config = JsonSerializer.Deserialize<Cpp2CSConfig>(
             json,
             new JsonSerializerOptions
@@ -24,9 +24,9 @@ public sealed class Cpp2CSConfig
                 AllowTrailingCommas = true,
                 Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
             })
-            ?? throw new InvalidOperationException($"{FileName} の読み込みに失敗しました。");
+            ?? throw new InvalidOperationException($"{path} の読み込みに失敗しました。");
 
-        Console.WriteLine($"{FileName} を読み込みました。");
+        Console.WriteLine($"{path} を読み込みました。");
         Console.WriteLine(json);
 
         _instance = config;
@@ -39,7 +39,7 @@ public sealed class Cpp2CSConfig
         {
             None = 0,
             Exact,
-            Constains,
+            Contains,
             StartsWith,
             Regex
         }
@@ -88,6 +88,12 @@ public sealed class Cpp2CSConfig
 
     public List<string> Includes { get; set; } = new();
     public List<string> ComInterfaces { get; set; } = new();
+
+    /// <summary>
+    /// 関数の引数が void* などのため、関数やCOMインターフェースからはたどれない構造体の名前
+    /// </summary>
+    public List<string> Structs { get; set; } = new();
+
     public string OutputFile { get; set; } = "";
 
     public MatchRule ConstantsDeny { get; set; } = new();
@@ -95,6 +101,9 @@ public sealed class Cpp2CSConfig
     public MatchRule ClassesDeny { get; set; } = new();
     public MatchRule ClassesAllow { get; set; } = new();
 
+    /// <summary>
+    /// 型名の置き換え。After を "void" にした型は出力せず、使っている箇所を void* にする。その型から先の関連する型もたどらない
+    /// </summary>
     public ReplaceRule Replace { get; set; } = new();
     public DllImportRule DllImport { get; set; } = new();
     public MakeValueTypeRule MakeValueType { get; set; } = new();

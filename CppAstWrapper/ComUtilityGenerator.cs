@@ -14,11 +14,11 @@ internal class ComUtilityGenerator
             {
                 int _intValue;
                 public BOOL(bool value) => _intValue = value ? 1 : 0;
-                public BOOL(int value) => _intValue = value > 0 ? 1 : 0;
+                public BOOL(int value) => _intValue = value != 0 ? 1 : 0;
 
-                public bool Equals(BOOL other) => _intValue == other._intValue;
+                public bool Equals(BOOL other) => (_intValue != 0) == (other._intValue != 0);
 
-                public static implicit operator bool(BOOL value) => value._intValue > 0;
+                public static implicit operator bool(BOOL value) => value._intValue != 0;
             }
 
             public unsafe interface IComObj<T> where T : unmanaged

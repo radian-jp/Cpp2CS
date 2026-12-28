@@ -28,6 +28,13 @@ public class CSGenerator
     private Dictionary<string, (string Name, CppEnum Element)> _mapEnumNames;
     private List<CppEnum> _constantsEnums;
 
+    private readonly SortedSet<string> _warnings = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// GenerateSource で見つかった、出力から抜けたものなどの警告
+    /// </summary>
+    public IReadOnlyCollection<string> Warnings => _warnings;
+
     private readonly MatchFilter _classesDeny = new(_configApp.ClassesDeny);
     private readonly MatchFilter _classesAllow = new(_configApp.ClassesAllow);
     private readonly MatchFilter _constantsDeny = new(_configApp.ConstantsDeny);
@@ -49,10 +56,19 @@ public class CSGenerator
         "bool",
     };
 
+    /// <summary>C#の予約語。識別子に使う場合は "@" を付ける</summary>
     private static HashSet<string> _reservedWords = new()
     {
-        "params",
-        "string",
+        "abstract", "as", "base", "bool", "break", "byte", "case", "catch",
+        "char", "checked", "class", "const", "continue", "decimal", "default", "delegate",
+        "do", "double", "else", "enum", "event", "explicit", "extern", "false",
+        "finally", "fixed", "float", "for", "foreach", "goto", "if", "implicit",
+        "in", "int", "interface", "internal", "is", "lock", "long", "namespace",
+        "new", "null", "object", "operator", "out", "override", "params", "private",
+        "protected", "public", "readonly", "ref", "return", "sbyte", "sealed", "short",
+        "sizeof", "stackalloc", "static", "string", "struct", "switch", "this", "throw",
+        "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort",
+        "using", "virtual", "void", "volatile", "while",
     };
 
     private static Dictionary<string, string> _dicConvertTypes = new Dictionary<string, string>
@@ -104,7 +120,7 @@ public class CSGenerator
     {
         yield return compilation;
         yield return compilation.System;
-        foreach (var ns in GetAllNameSpaces(compilation.Namespaces))
+        foreach (var ns in GetAllNameSpaces(compilation.System.Namespaces.Concat(compilation.Namespaces)))
             yield return ns;
     }
 
@@ -349,19 +365,11 @@ public class CSGenerator
         var fields = _fields;
         var macros = _macros;
 
+        WarnMissingNames();
+
         // DLLインポート対象の関数
-        var importFuncExacts = _configApp.DllImport.DllInfos.SelectMany(
-            (dllInfo) => dllInfo.FindExact.Select(f => f)
-        );
-        var importFuncPrefixes = _configApp.DllImport.DllInfos.SelectMany(
-            (dllInfo) => dllInfo.FindPrefix.Select(f => f)
-        );
         var importFuncs = _functions.Where(
-            fnc =>
-                importFuncExacts.Any(fncExact => fnc.Name.Equals(fncExact, StringComparison.Ordinal) ||
-                importFuncPrefixes.Any(fncPrefix => fnc.Name.StartsWith(fncPrefix, StringComparison.Ordinal))
-            )
-        );
+            fnc => !IsExcludedAnsiFunction(fnc, dllRule) && dllRule.DllInfos.Any(dllInfo => IsDllFunction(fnc, dllInfo)));
 
         // 関数の型抽出
         var dicElements = new Dictionary<string, CppElement>();
@@ -374,6 +382,19 @@ public class CSGenerator
         foreach (var comif in _configApp.ComInterfaces)
         {
             DeepSearchType(dicElements, comif);
+        }
+
+        // 名前で指定された構造体の型抽出
+        foreach (var structName in _configApp.Structs)
+        {
+            DeepSearchType(dicElements, structName);
+        }
+
+        // PROPERTYKEYの定数を出力する場合は、その型も出力する
+        var propertyKeys = ComHelper.GetPropertyKeys(_constantsAllow.ExecuteAllow(_constantsDeny.ExecuteDeny(fields)));
+        if (propertyKeys.Count > 0)
+        {
+            DeepSearchType(dicElements, "_tagpropertykey");
         }
 
         // DeepSearchTypeで抽出された型から構造体を抽出
@@ -390,6 +411,10 @@ public class CSGenerator
         // GUID群作成
         var guidBuilder = new StringBuilder();
         GenerateGuids(guidBuilder, fields);
+
+        // PROPERTYKEY群作成
+        var propertyKeyBuilder = new StringBuilder();
+        GeneratePropertyKeys(propertyKeyBuilder, propertyKeys);
 
         // const作成
         var constBuilder = new StringBuilder();
@@ -481,6 +506,7 @@ public class CSGenerator
             constBuilder.Length +
             enumBuilder.Length +
             guidBuilder.Length +
+            propertyKeyBuilder.Length +
             structBuilder.Length +
             valueTypeBuilder.Length +
             dllImportBuilder.Length +
@@ -516,6 +542,11 @@ public class CSGenerator
             sb.AppendLine("// --- Guids ---");
             sb.Append(guidBuilder);
         }
+        if (propertyKeyBuilder.Length > 0)
+        {
+            sb.AppendLine("// --- PropertyKeys ---");
+            sb.Append(propertyKeyBuilder);
+        }
         if (dllImportBuilder.Length > 0)
         {
             sb.AppendLine("// --- DllImport ---");
@@ -525,10 +556,12 @@ public class CSGenerator
         {
             sb.AppendLine("// --- COM Interfaces ---");
             sb.Append(comifBuilder);
-            if (_configApp.GenerateComUtilityType)
-            {
-                ComUtilityGenerator.Generate(sb);
-            }
+        }
+        // BOOLやHRESULTは、COMインターフェース以外でも使う
+        if (_configApp.GenerateComUtilityType &&
+            comifBuilder.Length + dllImportBuilder.Length + structBuilder.Length > 0)
+        {
+            ComUtilityGenerator.Generate(sb);
         }
         if (structBuilder.Length > 0)
         {
@@ -546,147 +579,131 @@ public class CSGenerator
     /// <summary>
     /// 指定された名前の型、その関連する型の要素を検索して elements に抽出する。
     /// </summary>
+    /// <remarks>
+    /// 深さの上限で打ち切る型が、たどる順番で変わらないよう、浅い階層から順に調べる。
+    /// </remarks>
     /// <param name="elements">見つかった型名とCppElementのペアを格納するDictionary。（プリミティブ型は格納されない）</param>
-    /// <param name="container">検索対象のCppGlobalDeclarationContainer</param>
     /// <param name="searchName">検索する型名</param>
-    private void DeepSearchType(Dictionary<string, CppElement> elements, string searchName, int depth = 0)
+    private void DeepSearchType(Dictionary<string, CppElement> elements, string searchName)
     {
-        // DeepSearchTypeDepth を超えた階層で検索打ち切り
-        if (depth > _configApp.DeepSearchTypeDepth)
-            return;
-
-        // 変換名がある場合は、そちらでも探す
-        if (_dicConvertTypes.TryGetValue(searchName, out var convName))
+        var queue = new Queue<(string Name, int Depth)>();
+        queue.Enqueue((searchName, 0));
+        while (queue.TryDequeue(out var item))
         {
-            DeepSearchType(elements, convName, ++depth);
-        }
-
-        if (!_dicAllElements.TryGetValue(searchName, out var elm))
-            return;
-
-        // クラス（構造体）
-        if (elm is CppClass cls)
-        {
-            if (elements.ContainsKey(cls.Name))
-                return;
-
-            elements[searchName] = elm;
-
-            // 基底クラス型
-            foreach (var btype in cls.BaseTypes)
+            foreach (var name in SearchRelatedTypes(elements, item.Name))
             {
-                var typeName = btype.Type.FullName;
-                if (!elements.ContainsKey(typeName))
-                    DeepSearchType(elements, typeName, ++depth);
+                if (string.IsNullOrEmpty(name) || elements.ContainsKey(name))
+                    continue;
+
+                if (item.Depth < _configApp.DeepSearchTypeDepth)
+                    queue.Enqueue((name, item.Depth + 1));
+                else if (_dicAllElements.ContainsKey(name))
+                    _warnings.Add($"DeepSearchTypeDepth（{_configApp.DeepSearchTypeDepth}）を超えたため、{item.Name} が使う {name} をたどりませんでした。");
             }
-
-            // メンバ関数
-            foreach (var func in cls.Functions)
-            {
-                foreach (var para in func.Parameters)
-                {
-                    if (para.Type is CppTypedef ftdef)
-                    {
-                        //typedefの場合は、その名前で探す
-                        if (!elements.ContainsKey(ftdef.Name))
-                            DeepSearchType(elements, ftdef.Name, ++depth);
-                    }
-                    else
-                    {
-                        var typeName = GetCppTypeName(para.Type);
-                        if (!elements.ContainsKey(typeName))
-                            DeepSearchType(elements, typeName, ++depth);
-                    }
-                }
-
-                var retTypeName = GetCppTypeName(func.ReturnType);
-                if (!elements.ContainsKey(retTypeName))
-                    DeepSearchType(elements, retTypeName, ++depth);
-            }
-
-            // フィールド
-            foreach (var fld in cls.Fields)
-            {
-                DeepSearchTypeClassField(elements, fld);
-            }
-        }
-
-        // 関数
-        if (elm is CppFunction fnc)
-        {
-            if (elements.ContainsKey(fnc.Name))
-                return;
-
-            elements[searchName] = elm;
-
-            foreach (var para in fnc.Parameters)
-            {
-                if (para.Type is CppTypedef ftdef)
-                {
-                    //typedefの場合は、その名前で探す
-                    if (!elements.ContainsKey(ftdef.Name))
-                        DeepSearchType(elements, ftdef.Name, ++depth);
-                }
-                else
-                {
-                    var typeName = GetCppTypeName(para.Type);
-                    if (!elements.ContainsKey(typeName))
-                        DeepSearchType(elements, typeName, ++depth);
-                }
-            }
-
-            var retTypeName = GetCppTypeName(fnc.ReturnType);
-            if (!elements.ContainsKey(retTypeName))
-                DeepSearchType(elements, retTypeName, ++depth);
-        }
-
-        // 列挙体        
-        if (elm is CppEnum enm)
-        {
-            elements.TryAdd(searchName, enm);
-            return;
-        }
-
-        // typedef定義
-        if (elm is CppTypedef tdef)
-        {
-            // 元名称がenumにある場合はenum名で追加
-            if (_mapEnumNames.TryGetValue(tdef.FullName, out var enumName))
-            {
-                elements.Add(tdef.FullName, enumName.Element);
-                return;
-            }
-
-            var typeName = tdef.GetCanonicalType().FullName;
-            elements.TryAdd(typeName, tdef);
-
-            // ポインタ型、更なるTypedefがあるなら検索
-            if (tdef.ElementType is CppTypedef nextTdef)
-                DeepSearchType(elements, nextTdef.Name, ++depth);
-            else if (tdef.ElementType is CppPointerType ptrType)
-                DeepSearchType(elements, ptrType.ElementType.FullName, ++depth);
         }
     }
 
     /// <summary>
-    /// クラス内のフィールドの型を elements に抽出する。
+    /// 指定された名前の要素を elements に加え、その要素が直接使っている型の名前を返す。
     /// </summary>
-    /// <param name="elements">見つかった型名とCppElementのペアを格納するDictionary。（プリミティブ型は格納されない）</param>
-    /// <param name="container">検索対象のCppGlobalDeclarationContainer</param>
-    /// <param name="searchName">検索する型名</param>
-    private void DeepSearchTypeClassField(Dictionary<string, CppElement> elements, CppField fld)
+    private List<string> SearchRelatedTypes(Dictionary<string, CppElement> elements, string searchName)
     {
-        var typeName = GetCppTypeName(fld.Type);
-        if (!string.IsNullOrEmpty(typeName) && !elements.ContainsKey(typeName))
-            DeepSearchType(elements, typeName);
+        var names = new List<string>();
+
+        // voidに置き換える型は出力しないので、関連する型も検索しない
+        if (IsReplacedWithVoid(searchName))
+            return names;
+
+        // 変換名がある場合は、そちらでも探す
+        if (_dicConvertTypes.TryGetValue(searchName, out var convName) && convName != searchName)
+            names.Add(convName);
+
+        if (!_dicAllElements.TryGetValue(searchName, out var elm))
+            return names;
+
+        switch (elm)
+        {
+            // クラス（構造体）
+            case CppClass cls:
+                if (!elements.TryAdd(searchName, elm))
+                    break;
+
+                names.AddRange(cls.BaseTypes.Select(x => x.Type.FullName));
+                foreach (var func in cls.Functions)
+                    AddFunctionTypes(names, func);
+                foreach (var fld in cls.Fields)
+                    AddFieldTypes(names, fld);
+                break;
+
+            // 関数
+            case CppFunction fnc:
+                if (elements.TryAdd(searchName, elm))
+                    AddFunctionTypes(names, fnc);
+                break;
+
+            // 列挙体
+            case CppEnum:
+                elements.TryAdd(searchName, elm);
+                break;
+
+            // typedef定義
+            case CppTypedef tdef:
+                // 元名称がenumにある場合はenum名で追加
+                if (_mapEnumNames.TryGetValue(tdef.FullName, out var enumName))
+                {
+                    elements.TryAdd(tdef.FullName, enumName.Element);
+                    break;
+                }
+
+                // 構造体の場合は、フィールドの型もたどれるように元の構造体で探す
+                var canonicalType = tdef.GetCanonicalType();
+                if (canonicalType is CppClass)
+                    names.Add(canonicalType.FullName);
+                else
+                    elements.TryAdd(canonicalType.FullName, tdef);
+
+                // ポインタ型、更なるTypedefがあるなら検索
+                if (tdef.ElementType is CppTypedef nextTdef)
+                    names.Add(nextTdef.Name);
+                else if (tdef.ElementType is CppPointerType ptrType)
+                    names.Add(GetCppTypeName(ptrType.ElementType));
+                break;
+        }
+
+        return names;
+    }
+
+    /// <summary>
+    /// 関数の引数と戻り値の型の名前を names に加える。
+    /// </summary>
+    private void AddFunctionTypes(List<string> names, CppFunction func)
+    {
+        // typedefの場合は、その名前で探す
+        names.AddRange(func.Parameters.Select(x => x.Type is CppTypedef tdef ? tdef.Name : GetCppTypeName(x.Type)));
+        names.Add(GetCppTypeName(func.ReturnType));
+    }
+
+    /// <summary>
+    /// 設定の Replace で void に置き換える型かどうか。typedef名で指定された場合も含む
+    /// </summary>
+    private bool IsReplacedWithVoid(string typeName)
+        => IsVoid(typeName) || (_typeDefs.TryGetValue(typeName, out var tdef) && IsVoid(tdef.Name));
+
+    private static bool IsVoid(string typeName)
+        => _dicConvertTypes.TryGetValue(typeName, out var convName) && convName == "void";
+
+    /// <summary>
+    /// クラス内のフィールドの型の名前を names に加える。
+    /// </summary>
+    private void AddFieldTypes(List<string> names, CppField fld)
+    {
+        names.Add(GetCppTypeName(fld.Type));
 
         // 更に内部に構造体がある場合は再帰でフィールド検索
         if (fld.Type is CppClass innerCls)
         {
             foreach (var innerFld in innerCls.Fields)
-            {
-                DeepSearchTypeClassField(elements, innerFld);
-            }
+                AddFieldTypes(names, innerFld);
         }
     }
 
@@ -958,7 +975,15 @@ public class CSGenerator
 
             foreach (var enmItem in enm.Items)
             {
-                parsedMacros.Add(new MacroInfo(enmItem.Name, enmItem.Value, enmType));
+                // 負の値は、出力する型の大きさに合わせる
+                object value = enm.SizeOf switch
+                {
+                    1 => unchecked((byte)enmItem.Value),
+                    2 => unchecked((ushort)enmItem.Value),
+                    4 => unchecked((uint)enmItem.Value),
+                    _ => unchecked((ulong)enmItem.Value),
+                };
+                parsedMacros.Add(new MacroInfo(enmItem.Name, value, enmType));
             }
         }
 
@@ -1106,7 +1131,7 @@ public class CSGenerator
         sb.AppendLine("{");
         foreach (var item in enm.Items)
         {
-            sb.AppendLine($"    {item.Name} = {FormatSizeHex(item.Value, csSize)},");
+            sb.AppendLine($"    {EscapeName(item.Name)} = {FormatSizeHex(item.Value, csSize)},");
         }
         sb.AppendLine("}");
         sb.AppendLine("");
@@ -1129,6 +1154,24 @@ public class CSGenerator
             sb.AppendLine("}");
             sb.AppendLine();
         }
+    }
+
+    void GeneratePropertyKeys(StringBuilder sb, Dictionary<string, (string FormatId, uint Id)> propertyKeys)
+    {
+        if (propertyKeys.Count == 0)
+            return;
+
+        sb.AppendLine(
+            $$"""
+            {{_configApp.AccessModifier}} static class PropertyKeys
+            {
+            """);
+        foreach (var entry in propertyKeys.OrderBy(x => x.Key))
+        {
+            sb.AppendLine($"    public static PROPERTYKEY {entry.Key} = new () {{ fmtid = new (\"{entry.Value.FormatId}\"), pid = {entry.Value.Id} }};");
+        }
+        sb.AppendLine("}");
+        sb.AppendLine();
     }
 
     void GenerateComInterface(StringBuilder sb, CppClass cls, List<CppField> fields)
@@ -1228,11 +1271,37 @@ public class CSGenerator
 
         foreach (var prefix in dll.FindPrefix)
         {
-            if (func.Name.StartsWith(prefix))
+            if (func.Name.StartsWith(prefix, StringComparison.Ordinal))
                 return true;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// UnicodeOnly のために出力しない、ANSI 版の関数かどうか
+    /// </summary>
+    private static bool IsExcludedAnsiFunction(CppFunction func, Cpp2CSConfig.DllImportRule rule)
+        => rule.UnicodeOnly && func.Name.EndsWith("A", StringComparison.Ordinal);
+
+    /// <summary>
+    /// 設定で指定された名前のうち、ヘッダーに見つからないものを警告に加える。
+    /// </summary>
+    private void WarnMissingNames()
+    {
+        void Warn(string kind, IEnumerable<string> names, Func<string, bool> exists)
+        {
+            foreach (var name in names.Where(x => !exists(x)))
+                _warnings.Add($"{kind} に指定された {name} が、ヘッダーに見つかりません。");
+        }
+
+        Warn("ComInterfaces", _configApp.ComInterfaces, _dicAllElements.ContainsKey);
+        Warn("Structs", _configApp.Structs, _dicAllElements.ContainsKey);
+        foreach (var dll in _configApp.DllImport.DllInfos)
+        {
+            Warn($"{dll.DllName} の FindExact", dll.FindExact, x => _functions.Any(f => f.Name == x));
+            Warn($"{dll.DllName} の FindPrefix", dll.FindPrefix, x => _functions.Any(f => f.Name.StartsWith(x, StringComparison.Ordinal)));
+        }
     }
 
     private void GenerateDllClass(
@@ -1257,11 +1326,8 @@ public class CSGenerator
             var func = funcs[i];
 
             // UnicodeOnly の場合は ANSI 版を除外
-            if (rule.UnicodeOnly &&
-                func.Name.EndsWith("A", StringComparison.Ordinal))
-            {
+            if (IsExcludedAnsiFunction(func, rule))
                 continue;
-            }
 
             if (i > 0)
                 sb.AppendLine();
@@ -1289,17 +1355,7 @@ public class CSGenerator
 
         string returnType = GetCSTypeName(func.ReturnType);
         var parameters = func.Parameters
-            .Select((p, i) =>
-            {
-                var type = GetCSTypeName(p.Type);
-
-                var paramName =
-                    string.IsNullOrWhiteSpace(p.Name)
-                    ? $"arg{i}"
-                    : p.Name;
-
-                return $"{type} {paramName}";
-            })
+            .Select((p, i) => $"{GetCSTypeName(p.Type)} {GetParameterName(p, $"arg{i}")}")
             .ToArray();
 
         bool unsafeMethod =
@@ -1465,9 +1521,7 @@ public class CSGenerator
             if (elementType.Trim('*').Equals("char", StringComparison.Ordinal))
                 containsChar = true;
 
-            var fieldName = _reservedWords.Contains(field.Name)
-                ? "@" + field.Name
-                : field.Name;
+            var fieldName = EscapeName(field.Name);
 
             // fixed可能な型かチェックし、可能ならfixed配列を出力
             // fixed不可かつ長さ1なら、通常のフィールドとして出力
@@ -1513,10 +1567,7 @@ public class CSGenerator
                 containsChar = true;
 
             // 無名フィールド対策
-            string fieldName = string.IsNullOrEmpty(field.Name) ? $"Anonymous_{currentOffset}"
-                : _reservedWords.Contains(field.Name)
-                    ? "@" + field.Name
-                    : field.Name;
+            string fieldName = string.IsNullOrEmpty(field.Name) ? $"Anonymous_{currentOffset}" : EscapeName(field.Name);
 
             string strUnsafe = typeName.Contains("*") ? "unsafe " : "";
 
@@ -1675,12 +1726,12 @@ public class CSGenerator
             if (ptrType.ElementType is CppClass cl && IsHandle(cl))
                 return cl.Name.Substring(0, cl.Name.Length - 2);
 
-            return GetCSTypeName(ptrType.ElementType.GetCanonicalType()) + "*";
+            return GetCSElementTypeName(ptrType.ElementType) + "*";
         }
         if (cppType is CppReferenceType refType)
-            return GetCSTypeName(refType.ElementType.GetCanonicalType()) + "*";
+            return GetCSElementTypeName(refType.ElementType) + "*";
         if (cppType is CppArrayType arrayType)
-            return GetCSTypeName(arrayType.ElementType.GetCanonicalType()) + "*";
+            return GetCSElementTypeName(arrayType.ElementType) + "*";
 
         // enum名があればそれを返す
         if (cppType is CppEnum enm)
@@ -1692,6 +1743,11 @@ public class CSGenerator
             if (_mapEnumNames.TryGetValue(cppType.FullName, out var enmName))
                 return enmName.Name;
         }
+
+        // ポインタのtypedef（LPBOOLなど）は、指す先のtypedef名が残っている状態で調べる
+        var declaredType = UnwrapTypedef(cppType);
+        if (declaredType is CppPointerType)
+            return GetCSTypeName(declaredType);
 
         // 元になる型で調べる
         cppType = cppType.GetCanonicalType();
@@ -1717,6 +1773,44 @@ public class CSGenerator
         return string.IsNullOrEmpty(tdefName) ? typeName : tdefName;
     }
 
+    /// <summary>
+    /// ポインタ、参照、配列の要素の型から、C#型名を取得する。
+    /// BOOL* が int* にならないよう、型変換の対象になっているtypedef名を優先する。
+    /// </summary>
+    private string GetCSElementTypeName(CppType elementType)
+    {
+        for (var type = elementType; ; )
+        {
+            if (_dicConvertTypes.TryGetValue(type is CppTypedef tdef ? tdef.Name : type.FullName, out var convName))
+                return convName;
+
+            if (type is CppTypedef typedef)
+                type = typedef.ElementType;
+            else if (type is CppQualifiedType qualified)
+                type = qualified.ElementType;
+            else if (type is CppPointerType)
+                return GetCSTypeName(type);
+            else
+                return GetCSTypeName(elementType.GetCanonicalType());
+        }
+    }
+
+    /// <summary>
+    /// typedefとconstなどを外した型を取得する。GetCanonicalTypeと違い、ポインタが指す先のtypedefは残す。
+    /// </summary>
+    private static CppType UnwrapTypedef(CppType type)
+    {
+        while (true)
+        {
+            if (type is CppTypedef typedef)
+                type = typedef.ElementType;
+            else if (type is CppQualifiedType qualified)
+                type = qualified.ElementType;
+            else
+                return type;
+        }
+    }
+
     private static Type? ParseCSType(string csTypeName)
     {
         var t = Type.GetType(csTypeName);
@@ -1740,7 +1834,7 @@ public class CSGenerator
                 return $"0x{(uint)value:X8}";
 
             default:
-                return $"0x{(uint)value:X16}";
+                return $"0x{(ulong)value:X16}";
         }
     }
 
@@ -1822,11 +1916,14 @@ public class CSGenerator
         if (string.IsNullOrWhiteSpace(p.Name))
             return emptyParamName;
 
-        if (_reservedWords.Contains(p.Name))
-            return "@" + p.Name;
-
-        return p.Name;
+        return EscapeName(p.Name);
     }
+
+    /// <summary>
+    /// C#の予約語と同じ名前に "@" を付ける。
+    /// </summary>
+    private static string EscapeName(string name)
+        => _reservedWords.Contains(name) ? "@" + name : name;
 
     /// <summary>
     /// 多次元配列のベース型と一次元換算での長さを取得する。
@@ -1854,7 +1951,7 @@ public class ParseException : Exception
     public string[] Errors { get; }
     public string[] Warnings { get; }
 
-    internal ParseException(CppDiagnosticBag diagnostics, string message = "Parse CppText failed.") : base(message)
+    internal ParseException(CppDiagnosticBag diagnostics, string message = "C++ソースの解析に失敗しました。") : base(message)
     {
         Diagnostics = diagnostics;
         Errors = diagnostics.Messages

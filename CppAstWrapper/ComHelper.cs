@@ -115,6 +115,34 @@ internal class ComHelper
         return dic;
     }
 
+    private readonly static string[] _cppPropertyKeyTypes = { "_tagpropertykey", "PROPERTYKEY" };
+
+    /// <summary>
+    /// PROPERTYKEY（GUIDと番号の組）の定数かどうか
+    /// </summary>
+    public static bool IsPropertyKey(CppField field)
+        => _cppPropertyKeyTypes.Contains(field.Type.FullName.Replace("const", "").Trim());
+
+    /// <summary>
+    /// CppFieldからPROPERTYKEYを抽出
+    /// </summary>
+    public static Dictionary<string, (string FormatId, uint Id)> GetPropertyKeys(IEnumerable<CppField> fields)
+    {
+        var dic = new Dictionary<string, (string, uint)>();
+        foreach (var field in fields.Where(IsPropertyKey))
+        {
+            // {{0xB725F130, 0x47EF, 0x101A, {0xA5, ...}}, 12} の最後の数値が番号、残りがGUID
+            var match = Regex.Match(Convert.ToString(field.InitExpression) ?? "", @"^(.*),\s*(0x[0-9A-Fa-f]+|\d+)\s*\}\s*$");
+            if (!match.Success)
+                continue;
+
+            var formatId = FormatGuid(match.Groups[1].Value);
+            if (!string.IsNullOrEmpty(formatId))
+                dic[field.Name] = (formatId, ParseUInt(match.Groups[2].Value));
+        }
+        return dic;
+    }
+
     public static void GetFunctions(CppClass cls, List<CppFunction> funcs)
     {
         // IUnknownのメソッドは固定出力するので取得しない

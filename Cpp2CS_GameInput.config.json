@@ -1,0 +1,30 @@
+{
+  "AccessModifier": "public",
+  "Namespace": "GameInputV3",
+  "GenerateComUtilityType": true,
+  "Includes": [
+    "\"c:/test/GameInput.h\""
+  ],
+  "ComInterfaces": [
+    "IGameInput"
+  ],
+  "OutputFile": "./GameInputV3.cs",
+  "Exclude": {
+    "ExactList": []
+  },
+  "Replace": {
+    "ExactList": []
+  },
+  "DllImport": {
+    "UseLibraryImport": true,
+    "UnicodeOnly": true,
+    "DllInfos": [
+      {
+        "DllName": "GameInputRedist.dll",
+        "FindExact": [
+          "GameInputInitialize"
+        ]
+      }
+    ]
+  }
+}

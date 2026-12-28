@@ -1,0 +1,41 @@
+{
+  "AccessModifier": "public",
+  "GenerateComUtilityType": true,
+  "Includes": [
+    "<initguid.h>",
+    "<mfapi.h>",
+    "<mfidl.h>",
+    "<mfreadwrite.h>"
+  ],
+  "OutputFile": "./CppTypes.cs",
+  "Exclude": {
+    "ExactList": [
+      "HWND__",
+      "HBITMAP__",
+      "HDC__",
+      "HICON__"
+    ]
+  },
+  "DllImport": {
+    "UseLibraryImport": true,
+    "UnicodeOnly": true,
+    "DllInfos": [
+      {
+        "DllName": "mfplat.dll",
+        "FindExact": [
+          "MFStartup",
+          "MFShutdown",
+          "MFCreateAttributes",
+          "MFCreateMediaType"
+        ]
+      },
+      {
+        "DllName": "mfreadwrite.dll",
+        "FindExact": [
+          "MFCreateSourceReaderFromURL",
+          "MFCreateSourceReaderFromByteStream"
+        ]
+      }
+    ]
+  }
+}

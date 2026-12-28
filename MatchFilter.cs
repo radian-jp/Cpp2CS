@@ -30,7 +30,7 @@ public class MatchFilter
             MatchRule.MatchRuleType.Exact =>
                 CreateExactMatcher(terms),
 
-            MatchRule.MatchRuleType.Constains =>
+            MatchRule.MatchRuleType.Contains =>
                 CreateContainsMatcher(terms),
 
             MatchRule.MatchRuleType.StartsWith =>

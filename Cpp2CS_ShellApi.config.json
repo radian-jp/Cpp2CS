@@ -1,0 +1,89 @@
+{
+  "AccessModifier": "public",
+  "Namespace": "RadianTools.Interop.Windows",
+  "GenerateComUtilityType": true,
+  "Includes": [
+    "<sdkddkver.h>",
+    "<initguid.h>",
+    "<shlobj_core.h>",
+    "<shellapi.h>",
+    "<shlwapi.h>",
+    "<commoncontrols.h>",
+    "<knownfolders.h>"
+  ],
+  "ComInterfaces": [
+    "IImageList",
+    "IKnownFolderManager",
+    "IShellItem",
+    "IShellItemImageFactory"
+  ],
+  "OutputFile": "./CppTypes.cs",
+  "Exclude": {
+    "ExactList": [
+      "HWND__",
+      "HBITMAP__",
+      "HDC__",
+      "HICON__"
+    ]
+  },
+  "Replace": {
+    "ExactList": [
+      {
+        "Before": "GPFIDL_FLAGS",
+        "After": "GPFIDL"
+      }
+    ]
+  },
+  "DllImport": {
+    "UseLibraryImport": true,
+    "UnicodeOnly": true,
+    "DllInfos": [
+      {
+        "DllName": "shell32.dll",
+        "FindExact": [
+          "SHBindToObject",
+          "SHCreateItemFromParsingName",
+          "SHGetPathFromIDListEx",
+          "SHGetFileInfoW",
+          "SHGetImageList",
+          "SHGetKnownFolderIDList",
+          "SHGetNameFromIDList",
+          "ILCombine",
+          "ILCreateFromPathW",
+          "ILGetSize",
+          "ILIsEqual"
+        ]
+      },
+      {
+        "DllName": "shlwapi.dll",
+        "FindExact": [
+          "StrCmpLogicalW"
+        ]
+      },
+      {
+        "DllName": "gdi32.dll",
+        "FindExact": [
+          "DeleteObject",
+          "GetDIBits"
+        ]
+      },
+      {
+        "DllName": "user32.dll",
+        "FindExact": [
+          "GetIconInfo",
+          "GetDC",
+          "ReleaseDC"
+        ]
+      }
+    ]
+  },
+  "MakeValueType": {
+    "IntPtrValues": [
+      "HANDLE",
+      "HBITMAP",
+      "HDC",
+      "HWND",
+      "HICON"
+    ]
+  }
+}

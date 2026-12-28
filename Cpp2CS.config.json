@@ -1,6 +1,6 @@
 {
   "AccessModifier": "public",
-  "Namespace": "RadianTools.UI.WPF.Interop",
+  "Namespace": "RadianTools.UI.Interop",
   "GenerateComUtilityType": true,
   "Includes": [
     "<sdkddkver.h>",
@@ -10,28 +10,53 @@
     "<shlwapi.h>",
     "<commoncontrols.h>",
     "<knownfolders.h>",
-    "<mfapi.h>",
-    "<mfidl.h>",
-    "<mfreadwrite.h>",
-    "<thumbcache.h>",
-    "<propsys.h>"
+    "<shlguid.h>",
+    "<propkey.h>",
+    "<dbt.h>",
+    "<PortableDevice.h>"
   ],
   "ComInterfaces": [
     "IImageList",
     "IKnownFolderManager",
-    "IShellItem",
-    "IShellItemImageFactory",
-    "IMF2DBuffer",
-    "IThumbnailProvider",
-    "IInitializeWithStream"
+    "IShellItem2"
+  ],
+  "Structs": [
+    "DEV_BROADCAST_DEVICEINTERFACE_W",
+    "SHChangeNotifyEntry"
   ],
   "OutputFile": "./CppTypes.cs",
-  "Exclude": {
-    "ExactList": [
-      "HWND__",
-      "HBITMAP__",
-      "HDC__",
-      "HICON__"
+  "ConstantsAllow": {
+    "RuleType": "startsWith",
+    "SearchList": [
+      "MAX_PATH",
+      "SFGAO_",
+      "SHGFI_",
+      "SHIL_",
+      "FOLDERID_",
+      "CLSID_",
+      "IID_",
+      "BHID_Stream",
+      "GUID_DEVINTERFACE_WPD",
+      "PKEY_FileName",
+      "PKEY_Size",
+      "PKEY_DateModified",
+      "DBT_DEV",
+      "DIB_RGB_COLORS",
+      "SHCNE_MEDIA",
+      "SHCNE_DRIVE",
+      "SHCNRF_",
+      "SWP_",
+      "WM_DEVICECHANGE",
+      "SICHINTF",
+      "GETPROPERTYSTOREFLAGS",
+      "FFFP_MODE",
+      "GPFIDL",
+      "KF_CATEGORY",
+      "KF_DEFINITION_FLAGS",
+      "KF_REDIRECT_FLAGS",
+      "SHCONTF",
+      "SHGDNF",
+      "SIGDN"
     ]
   },
   "Replace": {
@@ -39,6 +64,10 @@
       {
         "Before": "GPFIDL_FLAGS",
         "After": "GPFIDL"
+      },
+      {
+        "Before": "PROPVARIANT",
+        "After": "void"
       }
     ]
   },
@@ -50,12 +79,15 @@
         "DllName": "shell32.dll",
         "FindExact": [
           "SHBindToObject",
-          "SHCreateItemFromParsingName",
+          "SHCreateItemFromIDList",
+          "SHCreateItemWithParent",
           "SHGetPathFromIDListEx",
           "SHGetFileInfoW",
           "SHGetImageList",
           "SHGetKnownFolderIDList",
           "SHGetNameFromIDList",
+          "SHChangeNotifyRegister",
+          "SHChangeNotifyDeregister",
           "ILCombine",
           "ILCreateFromPathW",
           "ILGetSize",
@@ -65,7 +97,6 @@
       {
         "DllName": "shlwapi.dll",
         "FindExact": [
-          "SHCreateMemStream",
           "StrCmpLogicalW"
         ]
       },
@@ -73,8 +104,7 @@
         "DllName": "gdi32.dll",
         "FindExact": [
           "DeleteObject",
-          "GetDIBits",
-          "CreateDIBSection"
+          "GetDIBits"
         ]
       },
       {
@@ -82,31 +112,13 @@
         "FindExact": [
           "GetIconInfo",
           "GetDC",
-          "ReleaseDC"
-        ]
-      },
-      {
-        "DllName": "mfplat.dll",
-        "FindExact": [
-          "MFStartup",
-          "MFShutdown",
-          "MFCreateAttributes",
-          "MFCreateMediaType",
-          "MFCreateMFByteStreamOnStream",
-          "MFGetStrideForBitmapInfoHeader"
-        ]
-      },
-      {
-        "DllName": "mfreadwrite.dll",
-        "FindExact": [
-          "MFCreateSourceReaderFromURL",
-          "MFCreateSourceReaderFromByteStream"
-        ]
-      },
-      {
-        "DllName": "ole32.dll",
-        "FindExact": [
-          "PropVariantClear"
+          "ReleaseDC",
+          "RegisterDeviceNotificationW",
+          "UnregisterDeviceNotification",
+          "RegisterWindowMessageW",
+          "GetWindowPlacement",
+          "SetWindowPlacement",
+          "SetWindowPos"
         ]
       }
     ]
