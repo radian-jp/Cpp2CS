@@ -27,7 +27,7 @@ item.Value->GetUInt64(&key, &size);
 設定ファイルに出力したいものを書いて実行します。設定ファイルを省略すると、カレントフォルダの `Cpp2CS.config.json` を使います。
 
 ```powershell
-dotnet run -- Cpp2CS_RadianTools.config.json
+dotnet run -- Cpp2CS_ShellApi.config.json
 ```
 
 - 設定ファイル、`OutputFile`、`"..."` で指定したヘッダーの相対パスは、カレントフォルダが基準です
@@ -74,7 +74,7 @@ dotnet run -- Cpp2CS_RadianTools.config.json
 
 `RuleType` には `exact`（一致）、`contains`（部分一致）、`startsWith`（前方一致）、`regex`（正規表現）を指定できます。`Allow` の `SearchList` が空の場合は、すべて出力します。
 
-設定の実例は、`Cpp2CS_*.config.json` にあります。
+短い見本は `Cpp2CS.config.json`、ほかの実例は `Cpp2CS_*.config.json` にあります。
 
 ## 制限
 
