@@ -12,6 +12,10 @@
 
   <ItemGroup>
     <Compile Remove="MSBuildInfo.cs" />
+    <!-- テストのプロジェクト。フォルダの中にあるため、そのままでは一緒にコンパイルされる -->
+    <Compile Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+    <None Remove="tests\**" />
   </ItemGroup>
 
   <ItemGroup>

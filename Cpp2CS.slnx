@@ -6,4 +6,7 @@
   <Project Path="Cpp2CS.csproj">
     <Platform Solution="*|x64" Project="x64" />
   </Project>
+  <Project Path="tests/Cpp2CS.Tests/Cpp2CS.Tests.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+  </Project>
 </Solution>

@@ -84,6 +84,19 @@ dotnet run -- Cpp2CS_ShellApi.config.json
 - 文字列のマクロは、`"..."` だけのものを出力します。`L"..."` や `TEXT("...")` は出力しません
 - 出力する C# は、`AllowUnsafeBlocks` を有効にしたプロジェクトで使います
 
+## テスト
+
+```powershell
+dotnet test Cpp2CS.slnx
+```
+
+テスト用のヘッダー `tests/Cpp2CS.Tests/Sample/Sample.h` を読み込み、出力が `CppTypes.cs` と同じことを確かめます。出力の形を変えた場合は、次の手順で `CppTypes.cs` を作り直し、意図した差分だけであることを確認します。
+
+```powershell
+cd tests/Cpp2CS.Tests/Sample
+dotnet run -c Release --project ../../../Cpp2CS.csproj -- Sample.config.json
+```
+
 ## ライセンス
 
 [LICENSE](LICENSE)（Unlicense）です。使っているライブラリのライセンスは `third-party-licenses` にあります。

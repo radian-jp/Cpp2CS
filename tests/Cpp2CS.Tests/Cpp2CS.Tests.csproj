@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- 期待する出力（Sample\CppTypes.cs）もコンパイルして、C# として使えることを確かめる -->
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <Platforms>AnyCPU;x64</Platforms>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest" Version="4.5.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Cpp2CS.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Sample\Sample.h" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Sample\Sample.config.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Update="Sample\CppTypes.cs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

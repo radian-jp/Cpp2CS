@@ -1,0 +1,14 @@
+{
+  "Namespace": "SampleInterop",
+  "Includes": [ "\"Sample.h\"" ],
+  "ComInterfaces": [ "ISample" ],
+  "Structs": [ "SAMPLE_EXTRA" ],
+  "ConstantsAllow": { "RuleType": "startsWith", "SearchList": [ "SAMPLE_", "ABC_", "XYZ_" ] },
+  "DllImport": {
+    "DllInfos": [
+      { "DllName": "sample.dll", "FindPrefix": [ "Sample" ] }
+    ]
+  },
+  "MakeValueType": { "IntPtrValues": [ "HWND" ] },
+  "OutputFile": "CppTypes.cs"
+}
