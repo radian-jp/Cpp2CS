@@ -28,6 +28,9 @@ public class CSGenerator
     private Dictionary<string, (string Name, CppEnum Element)> _mapEnumNames;
     private List<CppEnum> _constantsEnums;
 
+    private readonly string _cppText;
+    private readonly CppParserOptions _options;
+
     private readonly SortedSet<string> _warnings = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -232,6 +235,8 @@ public class CSGenerator
 
     internal CSGenerator(string cppText, CppParserOptions opts)
     {
+        _cppText = cppText;
+        _options = opts;
         var compilation = CppParser.Parse(cppText, opts);
 
         ThrowIfParseError(compilation);
@@ -762,15 +767,94 @@ public class CSGenerator
 
     private static readonly HashSet<char> _charsBitOp = new HashSet<char> { '<', '>', '|', '&', '^', '~' };
 
+    /// <summary>数値だけのマクロ。計算しなくても値が分かる</summary>
+    private static readonly Regex LiteralOnlyRegex =
+        new(@"^\(*\s*(?:0X[0-9A-F]+(?:ULL|LLU|UL|LU|LL|U|L)?|\d+\.\d+[FL]?|\d+(?:ULL|LLU|UL|LU|LL|U|L)?)\s*\)*$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// マクロの値を求める。数値だけではないものは、clang に計算させる。
+    /// </summary>
+    private List<MacroInfo> ResolveMacros(IEnumerable<CppMacro> macros)
+    {
+        // "_" 開始はほぼプリプロセッサ関係。引数のあるものは、値が決まらない
+        var targets = macros
+            .Where(x => !x.Name.StartsWith('_') && x.Parameters == null && !string.IsNullOrWhiteSpace(x.Value))
+            .ToList();
+        var literals = ParseValueMacro(targets).ToDictionary(x => x.Name);
+
+        var result = new List<MacroInfo>();
+        var expressions = new List<CppMacro>();
+        foreach (var macro in targets)
+        {
+            var isLiteral = literals.TryGetValue(macro.Name, out var literal)
+                && (literal.Type == typeof(string) || LiteralOnlyRegex.IsMatch(macro.Value.Trim()));
+            if (isLiteral)
+                result.Add(literal!);
+            else
+                expressions.Add(macro);
+        }
+
+        var values = MacroEvaluator.Evaluate(_cppText, _options, expressions.Select(x => x.Name));
+        foreach (var macro in expressions)
+        {
+            literals.TryGetValue(macro.Name, out var literal);
+            if (values.TryGetValue(macro.Name, out var value))
+                result.Add(CreateMacroInfo(macro, value, literal));
+            else if (literal != null)
+                _warnings.Add($"値を計算できないため、出力しません: {macro.Name} ({macro.Value})");
+        }
+        return result;
+    }
+
+    /// <param name="literal">マクロの中で見つけた数値。計算した値と同じ場合は、書かれている数値の形に合う、この型を使う</param>
+    private static MacroInfo CreateMacroInfo(CppMacro macro, MacroEvaluator.Result value, MacroInfo? literal)
+    {
+        if (value.Kind == MacroEvaluator.NumberKind.Float)
+        {
+            var number = BitConverter.Int64BitsToDouble(value.Bits);
+            return value.Size == sizeof(float)
+                ? new(macro.Name, (float)number, typeof(float))
+                : new(macro.Name, number, typeof(double));
+        }
+
+        var isLong = value.Size > sizeof(int);
+        long? literalBits = literal?.Value switch
+        {
+            int x => x,
+            uint x => x,
+            long x => x,
+            ulong x => unchecked((long)x),
+            _ => null
+        };
+        if (literalBits is { } bits && (isLong ? bits == value.Bits : unchecked((uint)bits == (uint)value.Bits)))
+            return literal!;
+
+        // ハンドルやリソースの番号など。-1 のような値も多いため、収まる場合は int にする
+        if (value.Kind == MacroEvaluator.NumberKind.Pointer && value.Bits is >= int.MinValue and <= int.MaxValue)
+            return new(macro.Name, (int)value.Bits, typeof(int));
+
+        // ビット演算や16進数を使っているものは、フラグなどとして使うため、符号なしの16進数で出力する
+        var isUnsigned = value.Kind != MacroEvaluator.NumberKind.Signed
+            || macro.Value.Any(_charsBitOp.Contains)
+            || macro.Value.Contains("0x", StringComparison.OrdinalIgnoreCase);
+        return (isLong, isUnsigned) switch
+        {
+            (true, true) => new(macro.Name, unchecked((ulong)value.Bits), typeof(ulong)),
+            (true, false) => new(macro.Name, value.Bits, typeof(long)),
+            (false, true) => new(macro.Name, unchecked((uint)value.Bits), typeof(uint)),
+            (false, false) => new(macro.Name, unchecked((int)value.Bits), typeof(int)),
+        };
+    }
+
+    /// <summary>
+    /// マクロに書かれている数値を取り出す。計算はしないため、式の場合は正しい値とは限らない。
+    /// </summary>
     static IEnumerable<MacroInfo> ParseValueMacro(IEnumerable<CppMacro> macros)
     {
         foreach (var macro in macros)
         {
-            // "_" 開始はほぼプリプロセッサ関係
-            if (macro.Name.StartsWith("_"))
-                continue;
-
-            // TODO: ビット演算マクロは現在非対応
+            // ビット演算の場合、書かれている数値の1つは、値にならない
             if (macro.Value.Any(_charsBitOp.Contains))
                 continue;
 
@@ -938,7 +1022,7 @@ public class CSGenerator
         }
     }
 
-    private static void GenerateConstants(
+    private void GenerateConstants(
         StringBuilder sb,
         List<CppField> fields,
         List<CppMacro> macros,
@@ -947,7 +1031,7 @@ public class CSGenerator
         MatchFilter denyFilter
     )
     {
-        var parsedMacros = ParseValueMacro(macros).ToList();
+        var parsedMacros = ResolveMacros(macros);
         foreach (var enm in constantsEnums)
         {
             Type enmType;
