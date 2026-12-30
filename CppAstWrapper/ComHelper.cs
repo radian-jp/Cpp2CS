@@ -1,6 +1,7 @@
 ﻿using Cpp2CS;
 using CppAst;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace CppAstWrapper;
@@ -25,8 +26,9 @@ internal class ComHelper
             if (!File.Exists(span.Start.File))
                 return "";
 
-            string sourceText = File.ReadAllText(span.Start.File);
-            string rawText = sourceText.Substring((int)span.Start.Offset, (int)span.End.Offset - (int)span.Start.Offset);
+            // 位置はバイト単位。日本語のコメントなどがあると、文字単位の位置とは一致しない
+            var source = File.ReadAllBytes(span.Start.File);
+            var rawText = Encoding.UTF8.GetString(source.AsSpan(span.Start.Offset..span.End.Offset));
             var match = Regex.Match(rawText, "\"(.*)\"");
             if (match.Success)
                 return FormatGuid(match.Groups[1].Value);
