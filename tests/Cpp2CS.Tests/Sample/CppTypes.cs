@@ -401,6 +401,21 @@ public struct PROPERTYKEY
 }
 
 [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)]
+public struct SAMPLE_CHILD
+{
+    [FieldOffset(0)] public uint size;
+    [FieldOffset(4)] public ushort flags;
+    [FieldOffset(8)] public ushort extra;
+    [FieldOffset(10)] public _Array_char_4 device;
+
+    [InlineArray(4)]
+    public struct _Array_char_4
+    {
+        private char _element0;
+    }
+}
+
+[StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)]
 public struct SAMPLE_DATA
 {
     [FieldOffset(0)] public uint size;
@@ -430,6 +445,13 @@ public struct SAMPLE_EXTRA
 {
     public short value;
     public unsafe void* pointer;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct SAMPLE_PARENT
+{
+    public uint size;
+    public ushort flags;
 }
 
 [StructLayout(LayoutKind.Sequential)]

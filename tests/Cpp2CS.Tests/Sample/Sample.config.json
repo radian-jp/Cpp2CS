@@ -2,7 +2,7 @@
   "Namespace": "SampleInterop",
   "Includes": [ "\"Sample.h\"" ],
   "ComInterfaces": [ "ISample" ],
-  "Structs": [ "SAMPLE_EXTRA" ],
+  "Structs": [ "SAMPLE_EXTRA", "SAMPLE_CHILD" ],
   "ConstantsAllow": { "RuleType": "startsWith", "SearchList": [ "SAMPLE_", "ABC_", "XYZ_" ] },
   "DllImport": {
     "DllInfos": [

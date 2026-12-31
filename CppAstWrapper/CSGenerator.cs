@@ -1493,6 +1493,36 @@ public class CSGenerator
     }
 
     /// <summary>
+    /// 継承元のものも含めて、構造体の項目を先頭から順に取得する
+    /// </summary>
+    /// <returns>項目と、その項目がある型の先頭の位置</returns>
+    private static IEnumerable<(CppField Field, int BaseOffset)> GetAllFields(CppClass cppClass, int offset = 0)
+    {
+        var baseOffset = offset;
+        foreach (var baseClass in GetBaseStructs(cppClass))
+        {
+            var align = Math.Max(baseClass.AlignOf, 1);
+            baseOffset = (baseOffset + align - 1) / align * align;
+            foreach (var field in GetAllFields(baseClass, baseOffset))
+                yield return field;
+            baseOffset += baseClass.SizeOf;
+        }
+
+        // 継承先の項目の位置には、継承元の大きさが含まれている
+        foreach (var field in cppClass.Fields)
+            yield return (field, offset);
+    }
+
+    /// <summary>
+    /// 項目のある継承元を取得する
+    /// </summary>
+    private static IEnumerable<CppClass> GetBaseStructs(CppClass cppClass)
+        => cppClass.BaseTypes
+            .Select(x => x.Type is CppTypedef typedef ? typedef.GetCanonicalType() : x.Type)
+            .OfType<CppClass>()
+            .Where(x => GetAllFields(x).Any());
+
+    /// <summary>
     /// 構造体の出力
     /// </summary>
     private void GenerateStruct(StringBuilder sb, CppClass cppClass)
@@ -1503,8 +1533,11 @@ public class CSGenerator
         if (_dicConvertTypes.ContainsKey(structName))
             return;
 
-        // 共用体が含まれるかチェック
-        bool hasUnion = cppClass.Fields.Any(f => f.Type is CppClass c && c.ClassKind == CppClassKind.Union);
+        // 共用体が含まれる場合と、継承している場合は、項目の位置を指定する。
+        // 継承先の項目は、継承元の末尾の余白の後に置かれるため、順に並べるだけでは位置がずれることがある
+        var fields = GetAllFields(cppClass).ToArray();
+        bool isExplicit = GetBaseStructs(cppClass).Any()
+            || fields.Any(f => f.Field.Type is CppClass c && c.ClassKind == CppClassKind.Union);
 
         // 構造体本体を作成
         bool containsChar = false;
@@ -1512,7 +1545,7 @@ public class CSGenerator
         HashSet<(string name, int size)> nestedInlineArrays = new(); // この構造体専用のInlineArray定義
         sbBody.AppendLine("{");
         HashSet<string> hashField = new();
-        foreach (var field in cppClass.Fields)
+        foreach (var (field, baseOffset) in fields)
         {
             // 既にあるフィールド名を追加しない
             if (!string.IsNullOrEmpty(field.Name) && hashField.Contains(field.Name))
@@ -1522,8 +1555,8 @@ public class CSGenerator
             GenerateField(
                 sbBody,
                 field,
-                0,
-                hasUnion,
+                baseOffset,
+                isExplicit,
                 (field.Type is CppClass cls && cls.ClassKind == CppClassKind.Union),
                 ref containsChar,
                 nestedInlineArrays);
@@ -1549,7 +1582,7 @@ public class CSGenerator
         sbBody.AppendLine();
 
         // レイアウト、パックサイズ、文字セット設定
-        string layout = hasUnion ? "LayoutKind.Explicit" : "LayoutKind.Sequential";
+        string layout = isExplicit ? "LayoutKind.Explicit" : "LayoutKind.Sequential";
         var pack = cppClass.AlignOf < 4 ? $", Pack = {cppClass.AlignOf}" : "";
         string charSet = containsChar ? ", CharSet = CharSet.Unicode" : "";
 
@@ -1566,7 +1599,7 @@ public class CSGenerator
         StringBuilder sb,
         CppField field,
         int baseOffset,
-        bool hasUnion,
+        bool isExplicit,
         bool parentIsUnion,
         ref bool containsChar,
         HashSet<(string name, int size)> nestedInlineArrays)
@@ -1588,7 +1621,7 @@ public class CSGenerator
                     sb,
                     nestedField,
                     nextBase,
-                    hasUnion,
+                    isExplicit,
                     nestedCls.ClassKind == CppClassKind.Union,
                     ref containsChar, nestedInlineArrays);
             }
@@ -1596,7 +1629,7 @@ public class CSGenerator
         }
 
         // --- ここから通常の出力処理 ---
-        string offsetAttr = hasUnion ? $"[FieldOffset({currentOffset})] " : "";
+        string offsetAttr = isExplicit ? $"[FieldOffset({currentOffset})] " : "";
 
         if (fieldType is CppArrayType arrayType)
         {

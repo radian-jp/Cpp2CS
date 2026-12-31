@@ -91,6 +91,19 @@ typedef struct tagSAMPLE_DATA
     };
 } SAMPLE_DATA;
 
+// 継承している構造体（MONITORINFOEXW と同じ形）。継承元の末尾に、2 バイトの余白がある
+typedef struct SAMPLE_PARENT
+{
+    DWORD size;
+    WORD flags;
+} SAMPLE_PARENT;
+
+typedef struct SAMPLE_CHILD : public SAMPLE_PARENT
+{
+    WORD extra;
+    WCHAR device[4];
+} SAMPLE_CHILD;
+
 // 関数からはたどれない構造体（設定の Structs で指定する）
 typedef struct SAMPLE_EXTRA
 {

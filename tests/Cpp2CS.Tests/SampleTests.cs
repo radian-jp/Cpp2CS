@@ -87,6 +87,21 @@ public class SampleTests
     }
 
     [TestMethod]
+    public unsafe void 継承元の項目も含めて配置がCppと同じ()
+    {
+        Assert.AreEqual(20, sizeof(SAMPLE_CHILD));
+
+        SAMPLE_CHILD child;
+        var start = (byte*)&child;
+        int Offset(void* field) => (int)((byte*)field - start);
+        Assert.AreEqual(0, Offset(&child.size));
+        Assert.AreEqual(4, Offset(&child.flags));
+        // 継承元の末尾の余白（6～7）の後
+        Assert.AreEqual(8, Offset(&child.extra));
+        Assert.AreEqual(10, Offset(&child.device));
+    }
+
+    [TestMethod]
     public void 列挙型の大きさと値が正しい()
     {
         Assert.AreEqual(typeof(byte), Enum.GetUnderlyingType(typeof(SAMPLE_SMALL)));
